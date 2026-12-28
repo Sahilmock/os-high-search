@@ -212,6 +212,8 @@ class Guard {
     pressed = () => false,
     // How late a picture of the screen can be, in milliseconds.
     lag = 0,
+    // Which part of the screen Opensky's own bar covered until a moment ago.
+    barWas = () => null,
   }) {
     Object.assign(this, {
       access,
@@ -240,6 +242,7 @@ class Guard {
       untouched,
       pressed,
       lag,
+      barWas,
     });
     this.reset();
   }
@@ -271,6 +274,8 @@ class Guard {
     this.unverifiedLaunch = false;
     // How to tell from a later picture that the last step worked after all.
     this.awaited = null;
+    // A checkbox that didn't change: whether the app still shows it as it was.
+    this.asWas = null;
     this.lost = this.unseen = this.strayed = false;
     this.skipped = this.unplaced = this.answered = this.unfinished = false;
     this.looks = this.unclear = 0;
@@ -659,10 +664,11 @@ class Guard {
     return run;
   }
   // An app can react after the time it was given. Its result still counts then.
-  notice(frame) {
-    const seen = !this.lost && this.awaited?.(frame);
+  // It takes more than a picture if the app itself said that it didn't work.
+  notice(frame, asked = !this.asWas) {
+    const seen = asked && !this.lost && this.awaited?.(frame);
     if (!seen || (seen === "elsewhere" && this.unverified)) return;
-    this.awaited = this.reason = null;
+    this.awaited = this.reason = this.asWas = null;
     this.unverified = this.unverifiedClick = this.unseen = false;
     this.unmeasured = false;
     // After a click or a key, something else can have changed meanwhile. Only
@@ -692,9 +698,13 @@ class Guard {
     while (this.uncertain) {
       const frame = await this.read();
       if (signal.aborted || observation !== this.observation) return;
-      const seen = frame ? this.awaited(frame) : null;
+      let seen = frame ? this.awaited(frame) : null;
+      if (seen && this.asWas) {
+        if (await this.asWas()) seen = null;
+        if (signal.aborted || observation !== this.observation) return;
+      }
       // The bar can still be fading out of one picture. A result stays.
-      if (seen === "certain" || (seen && last)) this.notice(frame);
+      if (seen === "certain" || (seen && last)) this.notice(frame, true);
       last = seen;
       if (performance.now() >= until + (seen ? 200 : 0)) return;
       if (this.uncertain) await this.delay(seen ? 120 : 200);
@@ -863,7 +873,8 @@ class Guard {
     // The bar and the question can still be in the first picture after it closed,
     // so look again for a moment. A change that stays still stops the step.
     let quiet,
-      late = 0;
+      late = 0,
+      waited = false;
     for (let looks = allowed ? 4 : 1; ;) {
       const now = await this.read();
       signal.throwIfAborted();
@@ -917,6 +928,10 @@ class Guard {
         (await this.lively(before, step, now, area));
       if (same) break;
       if (same === null) looks = 1;
+      if (looks === 1 && !waited && this.underBar(step, area)) {
+        waited = true;
+        looks = 4;
+      }
       if (!--looks) {
         if (await this.painted(before, step)) break;
         if (!(await this.watchPlace(before, step, area)))
@@ -1072,6 +1087,16 @@ class Guard {
       )
         stale();
     };
+  }
+  // Opensky's own bar hides before each step, but it can still be in the pictures
+  // for a moment, on a busy Mac for a quarter of a second. Whether that can be why
+  // this place looks different.
+  underBar(step, area) {
+    const [x, y, w, h] = (this.barWas() ?? []).map((part) => part * 1000);
+    if (x === undefined) return false;
+    const click = !keys(step) && { x: step.x - 170, y: step.y - 120 };
+    const looked = click ? { ...click, w: 340, h: 240 } : area;
+    return !!overlap({ x, y, w, h }, looked ?? everything);
   }
   // An icon can briefly redraw while a typed or spoken request is pending.
   // Take at most one extra look across both pre-click checks. Never change the
@@ -1730,9 +1755,7 @@ class Guard {
     // Unless what they did can be the reason for it.
     const now = this.hands();
     this.awaited =
-      ((this.unseen && !unconfirmed) || this.unverifiedClick) &&
-      !disturbed &&
-      !this.strayed
+      (this.unseen || this.unverifiedClick) && !disturbed && !this.strayed
         ? (later) => {
             if (opening && hand?.atApp?.() === false) return null;
             // Their own click or key since then can be the reason, even
@@ -1746,6 +1769,12 @@ class Guard {
             return local ? "elsewhere" : "here";
           }
         : null;
+    // A focus ring around a checkbox isn't its tick. But one that got its tick
+    // late, or that left the list with its finished task, did react. Without an
+    // answer, nobody can tell.
+    this.asWas = unconfirmed
+      ? async () => (await this.access.run("matches", target)) !== false
+      : null;
     // A long scroll can leave nothing to compare. The AI sees where it went, so
     // it may go on, but not forever.
     const unmeasured = same && scrolled === null;

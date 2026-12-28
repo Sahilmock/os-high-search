@@ -32,13 +32,13 @@ Type `open colors` or `open screenshots` in the regular bar to check navigation 
 
 ## Rebuild in the same checkout
 
-Use Node 24 and the [repository setup steps](../CONTRIBUTING.md). This command assumes the verified Electron runtime in `node_modules/electron/dist` and the existing `vendor` folders. This build uses copies of the signed Whisper and llama programs and model files from the installed 0.9.18 release. The Windows controls helper builds from this checkout. The packaging hook checks the model hash, required programs, architectures and packaged sources.
+Use Node 24 and the [repository setup steps](../CONTRIBUTING.md). This command assumes the verified Electron runtime in `node_modules/electron/dist` and the existing `vendor` folders. This build uses copies of the signed Whisper and llama programs and model files from the installed 0.9.19 release. The Windows controls helper builds from this checkout. The packaging hook checks the model hash, required programs, architectures and packaged sources.
 
 ```powershell
 node scripts/windows-helper.js
 $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
 node node_modules/electron-builder/cli.js --win --x64 --dir --publish never --config.appId=app.opensky.desktop.fast --config.productName=Opensky "--config.extraMetadata.productName=Opensky Fast" --config.directories.output=dist/Opensky-Fast --config.electronDist=node_modules/electron/dist
-node scripts/verify-package.js dist/Opensky-Fast/win-unpacked/resources v0.9.18
+node scripts/verify-package.js dist/Opensky-Fast/win-unpacked/resources v0.9.19
 ```
 
 ## Measure the local work

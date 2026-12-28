@@ -125,6 +125,8 @@ const korean = {
   "{done} of {total} GB": "{done} / {total}GB",
   Added: "추가됨",
   "ChatGPT is ready": "ChatGPT가 준비되었습니다",
+  "Opensky keeps {model}. You can change it in Settings.":
+    "Opensky가 {model}을(를) 계속 사용합니다. 설정에서 바꿀 수 있습니다.",
   "Opensky picked {model}. You can change it in Settings.":
     "Opensky가 {model}을(를) 선택했습니다. 설정에서 바꿀 수 있습니다.",
   "Enough memory": "메모리 충분",
@@ -371,6 +373,10 @@ const korean = {
   "You’ve reached your {service} limit": "{service} 한도에 도달했습니다",
   "It comes back when your plan resets. Quick commands still work.":
     "요금제가 초기화되면 다시 사용할 수 있습니다. 빠른 명령은 계속 작동합니다.",
+  "Upgrade your plan or add credits with ChatGPT, or use another AI. Quick commands still work.":
+    "ChatGPT에서 요금제를 업그레이드하거나 크레딧을 추가하세요. 다른 AI를 사용할 수도 있습니다. 빠른 명령은 계속 작동합니다.",
+  "ChatGPT refused the request. It may not be available in your location or on your account.":
+    "ChatGPT가 요청을 거부했습니다. 현재 지역이나 계정에서 사용할 수 없는 상태일 수 있습니다.",
   "Your server reached its limit": "서버가 한도에 도달했습니다",
   "Check your credit there, or try again soon. Quick commands still work.":
     "서버의 크레딧을 확인하거나 잠시 후 다시 시도하세요. 빠른 명령은 계속 작동합니다.",
@@ -599,8 +605,14 @@ const korean = {
   "Turn speech into text on {computer}": "{computer}에서 음성을 텍스트로 변환",
   "The sound is never saved or sent": "소리는 저장하거나 전송하지 않습니다",
   "Off. ChatGPT hears you directly.": "꺼짐. ChatGPT에서 음성을 직접 듣습니다.",
-  "This ChatGPT model can’t hear you. Open Settings → Voice and turn speech into text on this computer.":
-    "이 ChatGPT 모델은 음성을 들을 수 없습니다. 설정 → 음성을 열고 이 컴퓨터에서 음성을 텍스트로 변환하도록 켜세요.",
+  "Off. This ChatGPT model can’t hear you.":
+    "꺼짐. 이 ChatGPT 모델은 음성을 들을 수 없습니다.",
+  "This ChatGPT model can’t hear you":
+    "이 ChatGPT 모델은 음성을 들을 수 없습니다",
+  "Choose another model": "다른 모델 선택",
+  "{model} can hear you": "{model}에서 음성을 들을 수 있습니다",
+  "This ChatGPT model can’t hear you. Choose another model, or turn speech into text on this computer.":
+    "이 ChatGPT 모델은 음성을 들을 수 없습니다. 다른 모델을 선택하거나, 이 컴퓨터에서 음성을 텍스트로 변환하도록 켜세요.",
   "Speech is turned into text on {computer}. The sound is never saved or sent.":
     "음성은 {computer}에서 텍스트로 변환됩니다. 소리는 저장하거나 전송하지 않습니다.",
   "Search {count} languages": "언어 {count}개 검색",
@@ -831,6 +843,8 @@ const korean = {
     "음성 인식을 시작하지 못했습니다. 다시 시도하거나 Opensky를 다시 여세요. 텍스트 입력은 계속 사용할 수 있습니다.",
   "Voice stopped unexpectedly. Try again.":
     "음성 인식이 예기치 않게 중단되었습니다. 다시 시도하세요.",
+  "Your computer’s memory is full. Close some apps or browser tabs, then try again.":
+    "컴퓨터의 메모리가 가득 찼습니다. 앱이나 브라우저 탭을 몇 개 닫은 다음 다시 시도하세요.",
   "Unknown connection.": "알 수 없는 연결 방식입니다.",
   "Use a locally installed model.": "이 컴퓨터에 설치된 모델을 사용하세요.",
   "Select a supported Gemini Live model.":
@@ -969,6 +983,8 @@ const korean = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "현재 지역에서는 Gemini를 사용할 수 없습니다. 다른 AI를 선택하세요.",
+  "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
+    "Vercel은 계정에 결제 카드가 등록되어 있어야 답변합니다. Vercel에서 카드를 추가한 다음 다시 시도하세요.",
   "The Gemini Live connection was refused. Check your network or proxy settings.":
     "Gemini Live 연결이 거부되었습니다. 네트워크 또는 프록시 설정을 확인하세요.",
   "Could not reach Gemini Live. Check your network or proxy settings.":
@@ -997,6 +1013,10 @@ const korean = {
     "OpenAI Realtime 서버 주소를 찾을 수 없습니다. 네트워크와 DNS를 확인하세요.",
   "Could not reach OpenAI Realtime. Check your network or proxy settings.":
     "OpenAI Realtime에 연결할 수 없습니다. 네트워크 또는 프록시 설정을 확인하세요.",
+  "Could not reach ChatGPT. Check your network or proxy settings.":
+    "ChatGPT에 연결할 수 없습니다. 네트워크 또는 프록시 설정을 확인하세요.",
+  "Codex can’t read its own settings. Correct config.toml in your .codex folder, or use another AI.":
+    "Codex가 자체 설정을 읽을 수 없습니다. .codex 폴더의 config.toml을 수정하거나 다른 AI를 사용하세요.",
   "Could not verify the OpenAI Realtime server certificate. Check your device clock or contact your network administrator.":
     "OpenAI Realtime 서버 인증서를 확인할 수 없습니다. 기기의 날짜와 시간을 확인하거나 네트워크 관리자에게 문의하세요.",
   "OpenAI Realtime connection failed. Try again.":
@@ -1214,6 +1234,8 @@ const simplifiedChinese = {
   "{done} of {total} GB": "{done} / {total} GB",
   Added: "已添加",
   "ChatGPT is ready": "ChatGPT 已就绪",
+  "Opensky keeps {model}. You can change it in Settings.":
+    "Opensky 继续使用 {model}。你可以在设置中更改。",
   "Opensky picked {model}. You can change it in Settings.":
     "Opensky 选择了 {model}。你可以在设置中更改。",
   "Enough memory": "内存充足",
@@ -1441,6 +1463,10 @@ const simplifiedChinese = {
   "You’ve reached your {service} limit": "你已达到 {service} 的使用上限",
   "It comes back when your plan resets. Quick commands still work.":
     "套餐重置后即可恢复。快捷指令仍然可用。",
+  "Upgrade your plan or add credits with ChatGPT, or use another AI. Quick commands still work.":
+    "请在 ChatGPT 升级套餐或添加额度，也可以使用其他 AI。快捷指令仍然可用。",
+  "ChatGPT refused the request. It may not be available in your location or on your account.":
+    "ChatGPT 拒绝了请求。你所在的地区或你的账户可能无法使用它。",
   "Your server reached its limit": "你的服务器已达到使用上限",
   "Check your credit there, or try again soon. Quick commands still work.":
     "请检查你在该服务器上的余额，或稍后重试。快捷指令仍然可用。",
@@ -1655,8 +1681,13 @@ const simplifiedChinese = {
   "Turn speech into text on {computer}": "在{computer}上把语音转成文字",
   "The sound is never saved or sent": "声音绝不会被保存或发送",
   "Off. ChatGPT hears you directly.": "已关闭。ChatGPT 会直接听到你的声音。",
-  "This ChatGPT model can’t hear you. Open Settings → Voice and turn speech into text on this computer.":
-    "这个 ChatGPT 模型听不到声音。请打开“设置 → 语音”，选择在这台电脑上把语音转成文字。",
+  "Off. This ChatGPT model can’t hear you.":
+    "已关闭。这个 ChatGPT 模型听不到声音。",
+  "This ChatGPT model can’t hear you": "这个 ChatGPT 模型听不到声音",
+  "Choose another model": "选择其他模型",
+  "{model} can hear you": "{model} 可以听到你的声音",
+  "This ChatGPT model can’t hear you. Choose another model, or turn speech into text on this computer.":
+    "这个 ChatGPT 模型听不到声音。请选择其他模型，或在这台电脑上把语音转成文字。",
   "Speech is turned into text on {computer}. The sound is never saved or sent.":
     "语音在{computer}上转成文字。声音绝不会被保存或发送。",
   "Search {count} languages": "搜索 {count} 种语言",
@@ -1874,6 +1905,8 @@ const simplifiedChinese = {
   "Voice couldn’t start. Try again, or reopen Opensky. You can still type.":
     "无法启动语音识别。请重试或重新打开 Opensky。仍可输入文字。",
   "Voice stopped unexpectedly. Try again.": "语音识别意外停止。请重试。",
+  "Your computer’s memory is full. Close some apps or browser tabs, then try again.":
+    "电脑内存已满。请关闭一些应用或浏览器标签页，然后重试。",
   "Choose TrustedRouter for this key.": "要使用此密钥，请选择 TrustedRouter。",
 
   "Try scroll, screenshot, open or label.":
@@ -1972,6 +2005,8 @@ const simplifiedChinese = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "你所在的地区无法使用 Gemini。请选择其他 AI。",
+  "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
+    "Vercel 要求账户先绑定支付卡，才会回答。请在 Vercel 添加，然后重试。",
   "The Gemini Live connection was refused. Check your network or proxy settings.":
     "连接 Gemini Live 的请求被拒绝。请检查网络或代理设置。",
   "Could not reach Gemini Live. Check your network or proxy settings.":
@@ -1999,6 +2034,10 @@ const simplifiedChinese = {
     "无法解析 OpenAI Realtime 的服务器地址。请检查网络和 DNS。",
   "Could not reach OpenAI Realtime. Check your network or proxy settings.":
     "无法连接到 OpenAI Realtime。请检查网络或代理设置。",
+  "Could not reach ChatGPT. Check your network or proxy settings.":
+    "无法连接到 ChatGPT。请检查网络或代理设置。",
+  "Codex can’t read its own settings. Correct config.toml in your .codex folder, or use another AI.":
+    "Codex 无法读取自己的设置。请修正 .codex 文件夹中的 config.toml，或使用其他 AI。",
   "Could not verify the OpenAI Realtime server certificate. Check your device clock or contact your network administrator.":
     "无法验证 OpenAI Realtime 服务器证书。请检查设备的日期和时间，或联系网络管理员。",
   "OpenAI Realtime connection failed. Try again.":
@@ -2280,6 +2319,8 @@ const traditionalChinese = {
   "{done} of {total} GB": "{done} / {total} GB",
   Added: "已加入",
   "ChatGPT is ready": "ChatGPT 已就緒",
+  "Opensky keeps {model}. You can change it in Settings.":
+    "Opensky 繼續使用 {model}。你可以在設定中更改。",
   "Opensky picked {model}. You can change it in Settings.":
     "Opensky 選擇了 {model}。你可以在設定中更改。",
   "Enough memory": "記憶體充足",
@@ -2507,6 +2548,10 @@ const traditionalChinese = {
   "You’ve reached your {service} limit": "你已達到 {service} 的使用上限",
   "It comes back when your plan resets. Quick commands still work.":
     "方案用量重置後即可恢復。快速指令仍然可用。",
+  "Upgrade your plan or add credits with ChatGPT, or use another AI. Quick commands still work.":
+    "請在 ChatGPT 升級方案或新增額度，也可以使用其他 AI。快速指令仍然可用。",
+  "ChatGPT refused the request. It may not be available in your location or on your account.":
+    "ChatGPT 拒絕了要求。你所在的地區或你的帳號可能無法使用它。",
   "Your server reached its limit": "你的伺服器已達到使用上限",
   "Check your credit there, or try again soon. Quick commands still work.":
     "請檢查你在該伺服器上的餘額，或稍後重試。快速指令仍然可用。",
@@ -2721,8 +2766,13 @@ const traditionalChinese = {
   "Turn speech into text on {computer}": "在{computer}上把語音轉成文字",
   "The sound is never saved or sent": "聲音絕不會被儲存或傳送",
   "Off. ChatGPT hears you directly.": "已關閉。ChatGPT 會直接聽到你的聲音。",
-  "This ChatGPT model can’t hear you. Open Settings → Voice and turn speech into text on this computer.":
-    "這個 ChatGPT 模型聽不到聲音。請開啟「設定 → 語音」，選擇在這台電腦上把語音轉成文字。",
+  "Off. This ChatGPT model can’t hear you.":
+    "已關閉。這個 ChatGPT 模型聽不到聲音。",
+  "This ChatGPT model can’t hear you": "這個 ChatGPT 模型聽不到聲音",
+  "Choose another model": "選擇其他模型",
+  "{model} can hear you": "{model} 可以聽到你的聲音",
+  "This ChatGPT model can’t hear you. Choose another model, or turn speech into text on this computer.":
+    "這個 ChatGPT 模型聽不到聲音。請選擇其他模型，或在這台電腦上把語音轉成文字。",
   "Speech is turned into text on {computer}. The sound is never saved or sent.":
     "語音在{computer}上轉成文字。聲音絕不會被儲存或傳送。",
   "Search {count} languages": "搜尋 {count} 種語言",
@@ -2941,6 +2991,8 @@ const traditionalChinese = {
   "Voice couldn’t start. Try again, or reopen Opensky. You can still type.":
     "無法啟動語音辨識。請再試一次或重新開啟 Opensky。仍可輸入文字。",
   "Voice stopped unexpectedly. Try again.": "語音辨識意外停止。請再試一次。",
+  "Your computer’s memory is full. Close some apps or browser tabs, then try again.":
+    "電腦記憶體已滿。請關閉一些應用程式或瀏覽器分頁，然後再試一次。",
   "Choose TrustedRouter for this key.": "要使用此金鑰，請選擇 TrustedRouter。",
 
   "Try scroll, screenshot, open or label.":
@@ -3039,6 +3091,8 @@ const traditionalChinese = {
 
   "Gemini isn’t available in your location. Choose another AI.":
     "你所在的地區無法使用 Gemini。請選擇其他 AI。",
+  "Vercel needs a payment card on your account before it answers. Add one there, then try again.":
+    "Vercel 要求帳號先綁定付款卡，才會回答。請在 Vercel 新增，然後再試一次。",
   "The Gemini Live connection was refused. Check your network or proxy settings.":
     "連線至 Gemini Live 的要求遭拒。請檢查網路或 Proxy 設定。",
   "Could not reach Gemini Live. Check your network or proxy settings.":
@@ -3066,6 +3120,10 @@ const traditionalChinese = {
     "無法解析 OpenAI Realtime 的伺服器位址。請檢查網路和 DNS。",
   "Could not reach OpenAI Realtime. Check your network or proxy settings.":
     "無法連線至 OpenAI Realtime。請檢查網路或 Proxy 設定。",
+  "Could not reach ChatGPT. Check your network or proxy settings.":
+    "無法連線至 ChatGPT。請檢查網路或 Proxy 設定。",
+  "Codex can’t read its own settings. Correct config.toml in your .codex folder, or use another AI.":
+    "Codex 無法讀取自己的設定。請修正 .codex 資料夾中的 config.toml，或使用其他 AI。",
   "Could not verify the OpenAI Realtime server certificate. Check your device clock or contact your network administrator.":
     "無法驗證 OpenAI Realtime 伺服器憑證。請檢查裝置的日期和時間，或聯絡網路管理員。",
   "OpenAI Realtime connection failed. Try again.":
