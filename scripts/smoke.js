@@ -280,6 +280,40 @@ app
     // With several displays, it first finds out which one is in use.
     await until(() => bar.isVisible(), "the bar after a second launch");
     await require("./smoke-controls")(bar);
+    if (process.platform === "win32") {
+      // Real command routing and a real review, pointed only at the test
+      // profile. Closing the question must leave that folder unchanged.
+      const old = app.getPath("downloads");
+      const { join } = require("node:path");
+      const root = fs.mkdtempSync(join(dir, "native-"));
+      app.setPath("downloads", root);
+      try {
+        const painted = require("node:events").once(
+          ipcMain,
+          "opensky:painted",
+          { signal: AbortSignal.timeout(6000) },
+        );
+        await run('sky.send("command", "create folder Samples in Downloads")');
+        const [event] = await painted;
+        const panel = BrowserWindow.fromWebContents(event.sender);
+        assert(panel.webContents.getURL().endsWith("/review.html"));
+        assert.equal(
+          await panel.webContents.executeJavaScript(
+            'document.getElementById("details").textContent',
+          ),
+          join(root, "Samples"),
+        );
+        panel.close();
+        await until(
+          () => !require("../app/controls/review").reviewing(),
+          "native cancellation",
+        );
+        assert.deepEqual(fs.readdirSync(root), []);
+        console.log("Native folder review and cancellation passed");
+      } finally {
+        app.setPath("downloads", old);
+      }
+    }
     const prefs = () => run('sky.invoke("settings")');
     const saved = () =>
       JSON.parse(

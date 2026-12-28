@@ -27,12 +27,15 @@ function nativeImage(bitmap, { width, height }) {
     },
   };
 }
-function loadReview() {
+function loadReview(decoded = () => {}) {
   const filename = require.resolve("../app/controls/review");
   const load = createRequire(filename);
   const electron = {
     nativeImage: {
-      createFromDataURL: (url) => nativeImage(pictures.get(url), size),
+      createFromDataURL: (url) => {
+        decoded(url);
+        return nativeImage(pictures.get(url), size);
+      },
     },
   };
   const module = { exports: {} };
@@ -159,6 +162,25 @@ function desktop({ focus, approve = () => true, time = {} } = {}) {
   return Object.assign(desk, { guard, look, last: () => last });
 }
 const changed = /target changed/;
+
+test("each outcome check decodes each supplied frame at most once", () => {
+  const desk = desktop();
+  const before = desk.picture();
+  desk.draw("words", 90);
+  const after = desk.picture();
+  const frames = [];
+  const review = loadReview((url) => frames.push(url));
+  const area = { x: 100, y: 55, w: 600, h: 55 };
+  for (const check of [
+    () => review.smallChange(before, after, area),
+    () => review.leftText(before, after, area, "sample"),
+    () => review.leftText(before, after, area, "-"),
+  ]) {
+    frames.length = 0;
+    assert.equal(check(), true);
+    assert.deepEqual(frames, [before, after]);
+  }
+});
 
 test("a highlight around the button is told from a change elsewhere", () => {
   const desk = desktop();

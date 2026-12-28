@@ -137,7 +137,17 @@ For [numbered navigation](docs/commands.md#choose-a-control-by-number), Opensky 
 
 Each list gets a new random prefix. The system’s window and control identifiers stay on your computer. Your AI can use one reference for a single click, subject to the usual approvals. Stop, a new view or using that view invalidates the list. Close-ups include no references. Opensky checks the exact control again before sending input. If it can’t confirm the target or activate a referenced button directly, it pauses without trying a coordinate click.
 
+### Native Windows tasks
+
+In this local build, the [Windows tasks](docs/windows-fast.md#native-windows-tasks) run in the main process. They use the existing bar input and final local transcript paths. There is no new IPC channel, model tool, shell command or provider. The AI connector can warm while you type. A matching local task does not submit the request, file list or picture to a model. Direct provider audio and unrecognized requests still have the normal sharing behavior.
+
+Each change needs a separate manual approval, including with **Never** selected. The panel shows the requested theme or actual paths. The Windows theme command reads contrast and policy flags and updates only `AppsUseLightTheme` and `SystemUsesLightTheme` under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`. It checks both values, attempts to restore earlier writes on failure and notifies Windows of a color change. A customized mix of light and dark preferences is replaced by the chosen mode. No theme history is saved.
+
+File tasks read names and metadata in a known Windows folder and check the source and destination again after approval. Links, redirected subfolders, UNC roots and name conflicts are rejected. The app creates only a single child folder. It uses `MoveFileExW` without replacement or cross-volume copying. A sync client such as OneDrive may propagate the changes. No undo history is kept. A file can still change between the final check and the Windows call. Avoid folders other programs are actively modifying.
+
 ### When Opensky asks first
+
+On Windows, `open colors` and `open screenshots` pass fixed destinations to Windows Explorer. Neither accepts a path or URI from the model. These commands only navigate. During an AI request the resulting screen can be shared with the selected provider, including visible filenames and previews. Opensky treats a model-requested Ctrl+V in Explorer as a possible move without reading the clipboard.
 
 **Only when it matters** is the default for new setups. Opensky asks before a step that could pay, order, send, post, share, delete, move, record, run a command, install something or accept terms. It doesn’t ask for other clicks, typing or shortcuts. Accepting cookies counts as an ordinary click. An earlier version also had a level called “Clicks and typing”. That level is gone, and anyone who had it now has this one. Version 0.8.0 saved **Every click and keystroke** for everyone, so 0.9.1 moves it to this level once, and a message in the bar says so. If you choose it again, it stays. **Never** isn’t changed.
 
@@ -240,6 +250,8 @@ When there’s a new version, Opensky downloads it in the background without ask
 The updater checks the file against the SHA-512 digest in the release metadata. Mac updates also require a valid app signature, and Windows updates one from the same publisher. The Linux AppImage and its digest come from the same GitHub release, so this check alone cannot protect against a compromised release account.
 
 ## Where keys and settings live
+
+The separate [Windows performance build](docs/windows-fast.md) uses `%APPDATA%\Opensky Fast` for its own settings, workflows and downloaded models. It does not import the installed app’s preferences or API keys. Like the installed app, it can use the existing Codex sign-in and provider environment variables.
 
 - Opensky ships without provider keys. It encrypts saved keys with Electron’s `safeStorage`. On Linux, it won’t save a key if the only available backend is `basic_text`. You can also use [environment variables](README.md#choose-a-connection). A key you enter in Opensky while such a variable is set replaces it for that service. The preferences file remembers for which service, not which key.
 - On startup, Opensky keeps its provider credentials in the main process and removes variables ending in `_API_KEY` from the environment it passes to other apps. This leaves your shell unchanged. If an app needs its own key, launch it separately.

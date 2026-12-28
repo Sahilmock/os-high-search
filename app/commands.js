@@ -190,6 +190,7 @@ function local(input, language, platform = process.platform) {
     const kind = open[2];
     if (
       (kind !== "app" && folders.includes(name)) ||
+      (platform === "win32" && kind === "folder" && name === "screenshots") ||
       (kind !== "folder" &&
         (Object.hasOwn(programs, name) ||
           (platform === "win32" && windowsApps.includes(name))))

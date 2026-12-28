@@ -59,6 +59,7 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { saveFile } = require("./save-file");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
+const { parseTask, runTask } = require("./windows-tasks");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -3341,6 +3342,14 @@ function connect() {
         request = undefined;
         return tr("Type browser commands in the bar.");
       }
+      const task = windows && parseTask(text);
+      if (task) {
+        request = undefined;
+        if (windowOnly.active) return tr(unsupported);
+        if (lesson)
+          return tr("Type “review workflow” or “cancel workflow” first.");
+        return localWindowsTask(task);
+      }
       rememberRequest(text);
       acted = false;
       if (!isWorkflow(text)) return undefined;
@@ -3948,6 +3957,42 @@ function manageLearning(input, editor) {
   }
   return true;
 }
+// No model dispatch, committed workflow, retry button or synthetic approval.
+// A file or registry operation names its target independently of keyboard focus.
+function localWindowsTask(task) {
+  const { signal } = guard;
+  return runTask(task, {
+    folder: (name) => app.getPath(name),
+    signal,
+    tr,
+    approve: async (proposal) => {
+      if (signal.aborted || reviewing() || windowOnly.active) return false;
+      const accepted = await guard.approve(proposal);
+      return !!accepted && !signal.aborted && !windowOnly.active;
+    },
+  });
+}
+async function runWindowsTask(task) {
+  if (reviewing()) return;
+  request = undefined;
+  if (windowOnly.active) return end("note", tr(unsupported));
+  if (lesson)
+    return end(
+      "note",
+      tr("Type “review workflow” or “cancel workflow” first."),
+    );
+  stop();
+  const token = epoch;
+  busy = true;
+  ui("busy", true);
+  watchEscape();
+  try {
+    const result = await localWindowsTask(task);
+    if (token === epoch) finish(result, "reply");
+  } catch {
+    if (token === epoch) finish(tr("That didn’t work"), "reply");
+  }
+}
 async function computerCommand(task) {
   if (reviewing()) return;
   const intended = candidate;
@@ -3982,6 +4027,8 @@ ipcMain.on("command", (event, input, editor) => {
   if (waylandOnly) return waylandCommand(event, input);
   const handled = manageLearning(input, editor);
   if (handled) return handled;
+  const nativeTask = windows && parseTask(input);
+  if (nativeTask) return runWindowsTask(nativeTask);
   const task = desktopCommand(input);
   if (task) return computerCommand(task);
   const command = browserCommand(input);

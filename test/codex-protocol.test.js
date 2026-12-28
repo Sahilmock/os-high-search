@@ -265,8 +265,8 @@ test("Codex can start and finish a turn or call the desktop in one read", async 
   for (const [i, result] of [
     {},
     { account: { type: "chatgpt" } },
-    { data: [{ model: "mock", inputModalities: ["image"] }] },
     { config: {} },
+    { data: [{ model: "mock", inputModalities: ["image"] }] },
     { thread: { id: "t" } },
   ].entries()) {
     send({ id: i + 1, result });

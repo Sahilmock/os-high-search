@@ -11,9 +11,12 @@ if (name === "windows-arrows" || name === "windows-readback")
 else if (name === "x11-capture")
   require("./x11-capture").checkXvfb(process.env);
 else if (
-  !["desktop-bench-window", "browser-smoke", "check-scroll-pictures"].includes(
-    name,
-  )
+  ![
+    "bench-local",
+    "desktop-bench-window",
+    "browser-smoke",
+    "check-scroll-pictures",
+  ].includes(name)
 )
   throw Error("Unknown window test.");
 const profile = mkdtempSync(join(tmpdir(), "opensky-window-test-"));

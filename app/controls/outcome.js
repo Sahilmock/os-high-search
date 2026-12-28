@@ -51,12 +51,18 @@ function compare(a, b, { x, y, dy, mouse }) {
     rows.sums = new Int32Array(height * 4);
     for (let p = 0; p < points; p++) {
       const offset = (left + p * gap) * 4 + (p % 3);
+      const stride = width * 4;
+      const quarter = Math.floor((p * 4) / points);
+      let previous = bytes[offset],
+        current = previous;
       for (let row = 0; row < height; row++) {
-        const at = (r) =>
-          bytes[Math.min(height - 1, Math.max(0, r)) * width * 4 + offset];
-        const value = (at(row - 1) + 2 * at(row) + at(row + 1)) >> 2;
+        const next =
+          row + 1 < height ? bytes[(row + 1) * stride + offset] : current;
+        const value = (previous + 2 * current + next) >> 2;
         rows[row * points + p] = value;
-        rows.sums[row * 4 + Math.floor((p * 4) / points)] += value;
+        rows.sums[row * 4 + quarter] += value;
+        previous = current;
+        current = next;
       }
     }
     return rows;
@@ -312,6 +318,7 @@ function scrollCheck(nativeImage) {
     if (image.isEmpty()) return null;
     return { ...image.getSize(), bytes: image.toBitmap() };
   }
-  return (before, after, at) => compare(decode(before), decode(after), at);
+  return (before, after, at) =>
+    before === after ? false : compare(decode(before), decode(after), at);
 }
 module.exports = { compare, scrollCheck, scrollMoved };

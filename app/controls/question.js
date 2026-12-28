@@ -57,7 +57,7 @@ const verbs = {
   right_click: "Right-click “{name}”?",
 };
 function question(
-  { step, item, kind, app, words = "", hand, browser },
+  { step, item, kind, app, words = "", hand, browser, localReview },
   tr,
   { voice = false, keys = "", platform = process.platform } = {},
 ) {
@@ -97,7 +97,10 @@ function question(
       "Opensky can’t read what this button does. Check the picture first.",
     );
   };
-  if (browser && (action === "type" || action === "select")) {
+  if (action === "windows_task" && kind === "windows_task" && localReview) {
+    title = localReview.title;
+    details = localReview.details;
+  } else if (browser && (action === "type" || action === "select")) {
     title =
       action === "select"
         ? tr("Choose an option for “{name}”?", { name })

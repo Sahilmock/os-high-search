@@ -150,6 +150,21 @@ function desktop(t, { locale = "en", gap = 8, access } = {}) {
   };
   const bounds = { x: 0, y: 0, width: 1000, height: 1000 };
   const mocks = {
+    "./windows-tasks": {
+      parseTask: require("../app/windows-tasks").parseTask,
+      runTask: (task, options) =>
+        require("../app/windows-tasks").runTask(task, {
+          ...options,
+          system: {
+            available: () => true,
+            read: (i) => state.colors[i],
+            write: (i, v) => {
+              state.colors[i] = v;
+            },
+            notify: () => {},
+          },
+        }),
+    },
     electron: {
       app: {
         commandLine: { appendSwitch() {} },
@@ -1858,6 +1873,30 @@ test("opening the bar during a wait prevents the next app launch", async (t) => 
     else await pending;
     assert.deepEqual(desk.opened, pause ? [] : ["spotify:"]);
   }
+});
+
+test("native requests from the bar and local speech stay out of AI turns and retries", async (t) => {
+  const desk = desktop(t);
+  desk.colors = [1, 1];
+  await desk.api.command("Turn on the dark mode");
+  assert.equal(desk.proposal?.kind, "windows_task");
+  assert.equal(desk.proposal.hand, true);
+  assert.deepEqual(desk.colors, [0, 0]);
+  const client = desk.api.localVoice();
+  assert.match(await client.workflow("Turn on light mode."), /light mode/i);
+  assert.deepEqual(desk.colors, [1, 1]);
+  assert.equal(desk.question, undefined);
+  assert.deepEqual(desk.sent, []);
+  assert.deepEqual(desk.opened, []);
+});
+
+test("Stop during a native question prevents the change", async (t) => {
+  const desk = desktop(t);
+  desk.colors = [1, 1];
+  desk.onAnswer = () => desk.api.stop();
+  await desk.api.command("Turn on dark mode");
+  assert.equal(desk.asked, true);
+  assert.deepEqual(desk.colors, [1, 1]);
 });
 
 test("the bar and local speech open the usual browser, however that is said", async (t) => {

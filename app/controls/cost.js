@@ -359,6 +359,10 @@ function key(step, app, platform) {
   )
     return "send";
   if (key === "v" && primary && modifiers.includes("alt")) return "move";
+  // Explorer can paste a cut selection. Do not inspect the clipboard to
+  // decide whether a move is possible.
+  if (platform === "win32" && primary && key === "v" && files.test(app?.id))
+    return "move";
   // A pasted line break runs the command in front of it.
   if (
     key === "v" &&

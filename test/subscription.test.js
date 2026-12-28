@@ -65,6 +65,25 @@ const screenshot = (name) =>
   "data:image/jpeg;base64," +
   readFileSync(join(__dirname, "fixtures", name + ".jpg"), "base64");
 
+test(
+  "Windows task guidance requires verification and clarification before moving screenshots",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const { bot } = client();
+    await bot.ready;
+    const { baseInstructions } = bot.server.messages.find(
+      (m) => m.method === "thread/start",
+    ).p;
+    assert.match(baseInstructions, /open colors.*Choose your mode.*verify/i);
+    assert.match(
+      baseInstructions,
+      /open screenshots.*ask.*source.*destination/i,
+    );
+    assert.match(baseInstructions, /primary\+shift\+n.*effect move/i);
+    bot.close();
+  },
+);
+
 test("no account means no screen capture or API fallback", async () => {
   const { bot, events } = client(
     class extends Mock {
@@ -76,6 +95,30 @@ test("no account means no screen capture or API fallback", async () => {
   await assert.rejects(bot.ask("hello"), /Sign in/);
   assert(!events.includes("frame"));
   assert(bot.closed);
+});
+test("read local connector settings during sign-in checks but wait before listing models", async () => {
+  const account = Promise.withResolvers();
+  const calls = [];
+  class Starting extends Mock {
+    async open() {
+      calls.push("open");
+    }
+    account() {
+      calls.push("account");
+      return account.promise;
+    }
+    async request(method, p) {
+      calls.push(method);
+      return super.request(method, p);
+    }
+  }
+  const { bot } = client(Starting);
+  await tick();
+  assert.deepEqual(calls, ["open", "account", "config/read"]);
+  account.resolve(true);
+  await bot.ready;
+  assert.deepEqual(calls.slice(3), ["model/list", "thread/start"]);
+  bot.close();
 });
 function catalog(data) {
   return class extends Mock {
@@ -534,6 +577,36 @@ function withWhisper(recognize, Transport = VisionOnly) {
   };
   return { bot, events, signals, push };
 }
+test("Whisper starts alongside ChatGPT but voice waits for both", async () => {
+  const account = Promise.withResolvers();
+  class Connecting extends Mock {
+    account() {
+      return account.promise;
+    }
+  }
+  let probes = 0,
+    connected = false;
+  const { bot, events } = client(Connecting, {
+    localVoice: true,
+    request: async (url) => {
+      assert.equal(url, endpoint("whisper") + "/health");
+      probes++;
+      return Response.json({ status: "ok" });
+    },
+  });
+  const waiting = bot.voiceReady().then(() => {
+    connected = true;
+  });
+  await tick();
+  assert.equal(connected, false);
+  assert.equal(probes, 1);
+  account.resolve(true);
+  await waiting;
+  assert.equal(connected, true);
+  assert.deepEqual(events, []);
+  bot.close();
+});
+
 test("ChatGPT explains unrecognized local speech without sending a turn", async () => {
   const { bot, events, push } = withWhisper(() => "[BLANK_AUDIO]");
   const { translate } = require("../app/i18n");

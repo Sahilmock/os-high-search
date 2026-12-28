@@ -1,4 +1,29 @@
 const korean = {
+  "Folder created.": "폴더를 만들었습니다.",
+  "Files moved: {count}": "이동한 파일 수 {count}개",
+  "Cancelled.": "취소했습니다.",
+  "Windows light mode is on.": "Windows 라이트 모드가 켜져 있습니다.",
+  "Windows dark mode is on.": "Windows 다크 모드가 켜져 있습니다.",
+  "Turn on light mode?": "라이트 모드를 켤까요?",
+  "Turn on dark mode?": "다크 모드를 켤까요?",
+  "Change Windows and app colors for this account.":
+    "이 계정의 Windows 및 앱 색을 변경합니다.",
+  "Try “create folder Receipts in Documents” or “organize screenshots on Desktop”.":
+    "“create folder Receipts in Documents” 또는 “organize screenshots on Desktop”을 입력해 보세요.",
+  "No matching files in {folder}.": "{folder}에 일치하는 파일이 없습니다.",
+  "I found several screenshots. Say “organize screenshots” to review them one at a time.":
+    "스크린샷이 여러 개 있습니다. 하나씩 검토하려면 “organize screenshots”라고 말하세요.",
+  "More than 100 files match. Choose a smaller source folder.":
+    "일치하는 파일이 100개를 넘습니다. 파일이 더 적은 폴더를 선택하세요.",
+  "A file already exists at {path}. Nothing moved.":
+    "{path}에 파일이 이미 있습니다. 이동한 파일이 없습니다.",
+  "Folder already exists at {path}.": "{path}에 폴더가 이미 있습니다.",
+  "Create this folder?": "이 폴더를 만들까요?",
+  "Move this file?": "이 파일을 이동할까요?",
+  "Couldn’t confirm the theme. Check Windows Settings → Personalization → Colors.":
+    "테마를 확인할 수 없습니다. Windows 설정 → 개인 설정 → 색을 확인하세요.",
+  "Stopped. Check the files and folder permissions before trying again.":
+    "중지했습니다. 파일과 폴더 권한을 확인한 후 다시 시도하세요.",
   "Paused · Open the app in Wayland mode to type.":
     "일시 정지 · 입력하려면 앱을 Wayland 모드로 여세요.",
   "Opensky checks one picture of your screen on this computer, then discards it.":
@@ -1088,6 +1113,31 @@ const korean = {
 };
 
 const simplifiedChinese = {
+  "Folder created.": "已创建文件夹。",
+  "Files moved: {count}": "已移动 {count} 个文件",
+  "Cancelled.": "已取消。",
+  "Windows light mode is on.": "Windows 已启用浅色模式。",
+  "Windows dark mode is on.": "Windows 已启用深色模式。",
+  "Turn on light mode?": "启用浅色模式？",
+  "Turn on dark mode?": "启用深色模式？",
+  "Change Windows and app colors for this account.":
+    "更改此帐户的 Windows 和应用颜色。",
+  "Try “create folder Receipts in Documents” or “organize screenshots on Desktop”.":
+    "请尝试“create folder Receipts in Documents”或“organize screenshots on Desktop”。",
+  "No matching files in {folder}.": "在 {folder} 中没有匹配的文件。",
+  "I found several screenshots. Say “organize screenshots” to review them one at a time.":
+    "找到多张屏幕截图。请说“organize screenshots”逐一确认。",
+  "More than 100 files match. Choose a smaller source folder.":
+    "匹配的文件超过 100 个。请选择文件较少的源文件夹。",
+  "A file already exists at {path}. Nothing moved.":
+    "{path} 已存在同名文件。未移动任何文件。",
+  "Folder already exists at {path}.": "文件夹 {path} 已存在。",
+  "Create this folder?": "创建此文件夹？",
+  "Move this file?": "移动此文件？",
+  "Couldn’t confirm the theme. Check Windows Settings → Personalization → Colors.":
+    "无法确认主题。请检查 Windows 设置 → 个性化 → 颜色。",
+  "Stopped. Check the files and folder permissions before trying again.":
+    "已停止。请检查文件和文件夹权限后重试。",
   "Paused · Open the app in Wayland mode to type.":
     "已暂停 · 请以 Wayland 模式打开应用以便输入。",
   "Opensky checks one picture of your screen on this computer, then discards it.":
@@ -2129,6 +2179,31 @@ const simplifiedChinese = {
 };
 
 const traditionalChinese = {
+  "Folder created.": "已建立資料夾。",
+  "Files moved: {count}": "已移動 {count} 個檔案",
+  "Cancelled.": "已取消。",
+  "Windows light mode is on.": "Windows 已啟用淺色模式。",
+  "Windows dark mode is on.": "Windows 已啟用深色模式。",
+  "Turn on light mode?": "啟用淺色模式？",
+  "Turn on dark mode?": "啟用深色模式？",
+  "Change Windows and app colors for this account.":
+    "變更此帳戶的 Windows 和應用程式色彩。",
+  "Try “create folder Receipts in Documents” or “organize screenshots on Desktop”.":
+    "請試試「create folder Receipts in Documents」或「organize screenshots on Desktop」。",
+  "No matching files in {folder}.": "在 {folder} 中找不到符合的檔案。",
+  "I found several screenshots. Say “organize screenshots” to review them one at a time.":
+    "找到多張螢幕擷取畫面。請說「organize screenshots」逐一確認。",
+  "More than 100 files match. Choose a smaller source folder.":
+    "符合的檔案超過 100 個。請選擇檔案較少的來源資料夾。",
+  "A file already exists at {path}. Nothing moved.":
+    "{path} 已有同名檔案。未移動任何檔案。",
+  "Folder already exists at {path}.": "資料夾 {path} 已存在。",
+  "Create this folder?": "建立這個資料夾？",
+  "Move this file?": "移動這個檔案？",
+  "Couldn’t confirm the theme. Check Windows Settings → Personalization → Colors.":
+    "無法確認佈景主題。請檢查 Windows 設定 → 個人化 → 色彩。",
+  "Stopped. Check the files and folder permissions before trying again.":
+    "已停止。請檢查檔案和資料夾權限後再試一次。",
   "Paused · Open the app in Wayland mode to type.":
     "已暫停 · 請以 Wayland 模式開啟應用程式以便輸入。",
   "Opensky checks one picture of your screen on this computer, then discards it.":

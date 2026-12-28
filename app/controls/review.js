@@ -47,6 +47,9 @@ function around({ width, height }, { x, y }, patch) {
 }
 function region(frame, step, marker, area) {
   const image = nativeImage.createFromDataURL(frame);
+  return cropRegion(image, step, marker, area);
+}
+function cropRegion(image, step, marker, area) {
   const { width, height } = image.getSize();
   if (!width || !height) throw Error("Cannot check the current screen.");
   const place = placeOf({ width, height }, step, area);
@@ -69,6 +72,9 @@ function patchMatches(old, current, step, area, except) {
   if (old === current) return !nativeImage.createFromDataURL(old).isEmpty();
   const a = region(old, step, null, area),
     b = region(current, step, null, area);
+  return matchingRegions(a, b, area, except);
+}
+function matchingRegions(a, b, area, except) {
   const size = a.getSize(),
     other = b.getSize();
   if (size.width !== other.width || size.height !== other.height) return false;
@@ -217,13 +223,14 @@ function leftText(old, current, area, text) {
   const step = { action: "type" };
   // Signs such as a dash can be as thin as a line.
   const thin = !/[\p{L}\p{N}]/u.test(text);
-  if (thin && !patchMatches(old, current, step, area)) return true;
-  const a = region(old, step, null, area),
+  const source = nativeImage.createFromDataURL(old);
+  const a = cropRegion(source, step, null, area),
     b = region(current, step, null, area);
+  if (thin && !matchingRegions(a, b, area)) return true;
   const { width, height } = a.getSize(),
     other = b.getSize();
   if (width !== other.width || height !== other.height) return false;
-  const full = nativeImage.createFromDataURL(old).getSize();
+  const full = source.getSize();
   const y = (area.y * full.height) / 1000 - placeOf(full, step, area).y,
     h = (area.h * full.height) / 1000;
   const trim = thin ? -edge : Math.min(3, Math.floor(h * 0.15));
@@ -250,12 +257,13 @@ function leftText(old, current, area, text) {
 function smallChange(old, current, area, except) {
   if (!old || !current || old === current) return false;
   const step = { action: "wait" };
-  const a = region(old, step, null, area),
+  const source = nativeImage.createFromDataURL(old);
+  const a = cropRegion(source, step, null, area),
     b = region(current, step, null, area);
   const { width, height } = a.getSize(),
     other = b.getSize();
   if (width !== other.width || height !== other.height) return false;
-  const full = nativeImage.createFromDataURL(old).getSize();
+  const full = source.getSize();
   const place = placeOf(full, step, area) ?? { x: 0, y: 0 };
   const own = except && around(full, except, beside);
   const spared = (x, y) =>
@@ -286,10 +294,11 @@ const settle = 400;
 function pictureOf(step, frame, item) {
   if (step.action.includes("click")) {
     const marker = {};
-    const picture = region(frame, step, marker).toDataURL();
+    const source = nativeImage.createFromDataURL(frame);
+    const picture = cropRegion(source, step, marker).toDataURL();
     // Ring the whole control when its size is known.
     if (item) {
-      const size = nativeImage.createFromDataURL(frame).getSize();
+      const size = source.getSize();
       marker.w = (item.w * size.width) / 1000 || 0;
       marker.h = (item.h * size.height) / 1000 || 0;
     }

@@ -214,7 +214,7 @@ class Server {
     this.send({ method: "initialized", params: {} });
   }
   async account() {
-    await this.open();
+    if (!this.opened) await this.open();
     const res = await this.request("account/read", {
       refreshToken: false,
     });
@@ -326,14 +326,22 @@ class Subscription {
     this.ready = this.start();
     this.ready.catch((e) => this.fail(e.message));
   }
-  async start() {
+  async catalog() {
     if (!(await this.server.account()))
       throw Error("Sign in with ChatGPT in Opensky Settings.");
+    if (this.closed) throw Error("Cancelled");
+    return this.server.request("model/list");
+  }
+  async start() {
+    // Both local reads need initialization. Only the catalog needs sign-in.
+    if (this.server.open) await this.server.open();
+    if (this.closed) throw Error("Cancelled");
     const cwd = tmpdir();
     const [{ data }, mcp_servers] = await Promise.all([
-      this.server.request("model/list"),
+      this.catalog(),
       this.ownServersOff(cwd),
     ]);
+    if (this.closed) throw Error("Cancelled");
     const models = require("./providers").codexModels(data);
     const model = this.model
       ? models.find((m) => m.id === this.model)
@@ -399,8 +407,16 @@ class Subscription {
     );
   }
   async voiceReady() {
+    if (this.localVoice) {
+      // Starting the local server needs no microphone or account. Neither
+      // the microphone nor a turn can start until both checks succeed.
+      const [, url] = await Promise.all([
+        this.ready,
+        ready("whisper", this.request),
+      ]);
+      return url;
+    }
     await this.ready;
-    if (this.localVoice) return ready("whisper", this.request);
     if (!this.hasAudio)
       throw Error(
         "This ChatGPT model can’t hear you. Open Settings → Voice and turn speech into text on this computer.",

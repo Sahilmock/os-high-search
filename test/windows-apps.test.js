@@ -11,6 +11,8 @@ test("only Windows advertises and accepts these installed apps", () => {
       .split(", ");
   for (const [label, name] of [
     ["Microsoft Edge", "edge"],
+    ["Colors", "colors"],
+    ["Screenshots", "screenshots"],
     ["WhatsApp", "whatsapp"],
     ["Microsoft Excel", "excel"],
     ["Word", "word"],
@@ -35,6 +37,9 @@ test("only Windows advertises and accepts these installed apps", () => {
 test("paths, extra arguments and Store IDs cannot become launch commands", async () => {
   for (const text of [
     "word /m",
+    "ms-settings:colors",
+    "shell:Screenshots",
+    "screenshots and delete",
     "edge https://example.org",
     "word and type hello",
     "excel.exe",
@@ -73,6 +78,35 @@ function launch(file, args = []) {
     return child;
   };
 }
+
+test("Windows practice tasks have fixed destinations without arbitrary paths", async () => {
+  for (const [name, target] of [
+    ["colors", "ms-settings:colors"],
+    ["screenshots", "shell:Screenshots"],
+  ]) {
+    const result = await openWindowsApp(name, {
+      env,
+      exists: () => true,
+      run: launch("C:\\Windows\\explorer.exe", [target]),
+    });
+    assert.equal(result, undefined);
+    await assert.rejects(
+      openWindowsApp(name, { env, exists: () => false, run: assert.fail }),
+      /not found/,
+    );
+  }
+  assert.deepEqual(local("open my screenshots folder", "en", "win32"), {
+    action: "open",
+    text: "screenshots",
+  });
+  for (const text of [
+    "Turn on dark mode",
+    "Put my screenshots in a folder",
+    "Make a folder of screenshot and put my screenshot there",
+  ]) {
+    assert.equal(local(text, "en", "win32"), undefined);
+  }
+});
 
 test("Chrome remains a single known app on every desktop", () => {
   const names =

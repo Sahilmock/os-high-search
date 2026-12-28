@@ -2,6 +2,15 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Guard } = require("../app/controls/guard");
 const { compare, scrollMoved } = require("../app/controls/outcome");
+
+test("identical encoded frames cannot show scrolling and need no decoding", () => {
+  const check = require("../app/controls/outcome").scrollCheck({
+    createFromDataURL() {
+      assert.fail("redundant decode");
+    },
+  });
+  assert.equal(check("same", "same", { x: 500, y: 500, dy: 100 }), false);
+});
 const { unsure } = require("../app/trouble");
 const frame = (shift = 0, side = "all", noise = 0) => {
   const width = 240,

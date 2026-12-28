@@ -9,6 +9,8 @@ const office = (exe) => [
 ];
 const chrome = "Google/Chrome/Application/chrome.exe";
 const apps = {
+  colors: { label: "Colors", destination: "ms-settings:colors" },
+  screenshots: { label: "Screenshots", destination: "shell:Screenshots" },
   chrome: { label: "Google Chrome", paths: [chrome], user: chrome },
   edge: {
     label: "Microsoft Edge",
@@ -54,7 +56,7 @@ function registered(family) {
   return result === 122 && count.readUInt32LE() > 0; // ERROR_INSUFFICIENT_BUFFER
 }
 
-// No PATH search. Only fixed locations or an exact packaged app ID can launch.
+// No PATH search. Explorer receives only fixed destinations or Store IDs.
 async function openWindowsApp(
   name,
   {
@@ -72,7 +74,10 @@ async function openWindowsApp(
       candidates.push(path.join(root, relative));
   };
   const args = [];
-  if (app.id) {
+  if (app.destination) {
+    add(env.SystemRoot, "explorer.exe");
+    args.push(app.destination);
+  } else if (app.id) {
     try {
       if (installed(app.id.split("!")[0])) add(env.SystemRoot, "explorer.exe");
     } catch {
@@ -101,8 +106,8 @@ async function openWindowsApp(
     });
     await once(child, "spawn");
     child.unref();
-    // Store apps use Explorer to launch. It isn't the app that should get input.
-    if (!app.id) return path.basename(file);
+    // Explorer starting does not prove the requested page or folder opened.
+    if (!app.id && !app.destination) return path.basename(file);
   } catch {
     // A spawn error can contain the user's full installation path.
     throw Error("Could not open " + app.label + ".");

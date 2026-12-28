@@ -126,7 +126,7 @@ An AI has one tool, called `desktop`, and these are the only things it can do wi
 
 | Action | What it does | Limits |
 | --- | --- | --- |
-| `open` | Opens an app or one of five folders | Only names on [the list](app/commands.js). Nothing else can be started |
+| `open` | Opens an app or folder, including Colors and Screenshots on Windows | Only names on [the list](app/commands.js). Nothing else can be started |
 | `move` | Points the mouse somewhere, for menus that open on hover | Inside the shared screen |
 | `click`, `double_click`, `right_click` | Clicks | Inside the shared screen |
 | `scroll` | Scrolls up or down | An integer from −3,000 to 3,000. Positive scrolls down. An invalid amount stops the whole batch before the first action. |
@@ -246,6 +246,8 @@ Opensky doesn’t have an AI of its own. You choose one, and you can change it w
 **Two ways to talk to an AI.** Normally, your AI gets text and a picture of your screen only when you ask for something. In a **live conversation** it hears you directly and follows along until you stop. That feels quicker and costs more, and your voice goes to that company.
 
 **What the private AI does with a request.** It first decides from your words alone whether you want an answer or want something done. Then it either explains what it sees, or acts step by step. It’s a small model. It finds single buttons well and often loses its way in longer tasks. [The results](docs/desktop-benchmarks.md#the-private-ai-on-this-computer) show how often.
+
+**Starting ChatGPT.** Opensky reads the local connector settings while checking sign-in. It waits for sign-in before listing models and for both checks before starting a thread. With local voice on, Whisper can start during these checks. The microphone waits for both services.
 
 **Follow-up questions.** With an API key, ChatGPT or your own server, Opensky remembers the conversation while the connection is open. With a key or your own server, that’s the last four questions and answers. A request you interrupt counts too, so “No, make it green” still makes sense. If you ask in English about something it just said, it can answer from memory without another picture of your screen.
 
@@ -482,6 +484,8 @@ Opensky understands many short requests by itself. They run at once, don’t nee
 | For | Try |
 | --- | --- |
 | Apps and folders | `open calculator`, `open browser`, `open downloads` |
+| Windows destinations | `open colors` opens Personalization → Colors. `open screenshots` opens the Windows Screenshots folder. Neither command changes settings or moves files. |
+| [Native Windows tasks](docs/windows-fast.md#native-windows-tasks) | `Turn on dark mode`, `create folder Projects in Documents`, `put my screenshots in a folder`, `organize PDFs in Downloads into Bills` |
 | Moving around | `scroll down`, `a little more`, `scroll to the top`, `switch apps` |
 | Browsers | `new tab`, `next tab`, `find on page`, `zoom in`, `go back` |
 | Text | `select all`, `copy selection`, `bold the selection`, `type Hello` |
@@ -499,7 +503,8 @@ Opensky understands many short requests by itself. They run at once, don’t nee
 | --- | --- |
 | **CMD-1** | The whole sentence has to match. “Scroll down and then send it” isn’t a built-in command, so it goes to your AI in one piece. When Gemini Live has heard exactly “open a new tab” before the first action, it can send only the open-tab shortcut, once. The transcript alone sends no keys and the usual reviews still apply. |
 | **CMD-2** | “Hey Opensky”, “can you” and “please” are fine, but not needed. The greeting can end with a comma, a period or an exclamation mark. “Hey Opensky” doesn’t turn on the microphone. |
-| **CMD-3** | Built-in commands that you say or type run without a question, because you asked for exactly that. |
+| **CMD-3** | Ordinary local shortcuts run without a question, because you asked for exactly that. Native Windows tasks have their own review under CMD-9. |
+| **CMD-9** | Only direct typed requests and final local speech transcripts can start a native Windows task. A person must approve each theme change, folder creation or individual file move by hand. Stop or cancellation ends the remaining work. File moves stay in the chosen folder tree and never replace another file. No model, replay or automatic retry can invoke these operations. |
 | **CMD-4** | What comes after `type` is typed as it is, even if it looks like a command. |
 | **CMD-5** | “A little more” only works within 15 seconds of scrolling, and it scrolls the same way. |
 | **CMD-6** | `open` only starts apps on a fixed list. Opensky never searches for a program by a name it was given. For an unlisted app, the AI can use a clearly identified icon on the screen or explain the limit. On Windows, `open chrome` checks Chrome’s standard system folders first, then the current user’s installation. On Linux it starts Google Chrome, or Chromium if Chrome isn’t installed. The calculator, calendar, text editor and camera there are those of the desktop in use, or another one from the list if that isn’t installed. `open settings` only opens those of the desktop in use. Apps from Flatpak count too. A local launch says **Done** only if Opensky can identify the requested app in front. Otherwise it asks **Did that work?** without taking a picture or trying again. |
@@ -561,7 +566,7 @@ On Windows, the first command after choosing a screen or pressing **Carry on** c
 | **SEE-1** | Opensky shares one screen at a time. Without a choice, that’s the one you use when a request starts, and it only changes during the request if Opensky itself opens a window elsewhere. A live conversation can change screens between requests, never during one. A choice in Settings lasts until you change it or quit. If the chosen screen goes away, sharing stops until you choose again. GNOME uses its own screen chooser. |
 | **SEE-2** | Without a live conversation, a picture goes to the AI only when you ask for something and while that request runs. |
 | **SEE-3** | A live conversation keeps sharing while it listens, even when you’re quiet. Opensky says so before it starts, and Stop ends it. |
-| **SEE-4** | Pictures for the AI are never saved to disk by Opensky. |
+| **SEE-4** | Pictures for the AI are never saved to disk by Opensky. Within a single action check, Opensky can reuse the decoded picture for its size and pixels. Identical pictures show no scrolling. Each new check still uses the current screen. |
 | **SEE-5** | While a question is open, no new picture goes to the AI. |
 | **SEE-6** | Opensky’s own pointer isn’t in the pictures. On Windows, Opensky checks that before each one. If Windows can’t leave the pointer out, as on Windows 10, it fades until the picture is taken. |
 | **SEE-7** | Opensky can read the names of visible buttons in the target window on the shared screen. The names stay on your computer unless you turn on **Share button names**. Gemini Live from Google AI Studio never gets them, whatever you chose before, because it finds buttons better without them. Neither does MiniCPM Live, which can’t click. Settings doesn’t show the switch for these two. Which box has the keyboard, where it is and whether a control is checked, selected or expanded stay on your computer even with sharing on. On Windows, entries of a list count as buttons here. Their names never decide whether Opensky asks. Opensky never reads what’s inside text or password fields. |
@@ -711,7 +716,7 @@ This is how Opensky earns trust. It doesn’t ask about every click, because peo
 | --- | --- |
 | **ASK-1** | Only a person can approve. Time running out, an AI’s answer or something on a page never can. |
 | **ASK-2** | No answer within 24 seconds means no. The question comes up just as fast while another app keeps the computer busy. |
-| **ASK-3** | “Allow” covers one action. The next one asks again. |
+| **ASK-3** | “Allow” covers one action. The next one asks again. Under the default review setting, an AI pressing Ctrl+V in Windows Explorer asks because a cut selection could move files. |
 | **ASK-4** | The question names the button or key and the app, and shows the exact words with hidden characters made visible. Key names such as “Page Up” and “Page Down” keep both words, including after a modifier, and the Windows key is called “Super” on Linux. The question never shows the AI’s own description of its plan. |
 | **ASK-5** | Saying “Allow” counts only if it’s the whole sentence and was said after the question appeared. It’s always recognized on your computer, and never sent to an AI. |
 | **ASK-5a** | The question’s voice indicator measures only the current microphone block. Only complete 20 ms blocks count toward the quiet period before a spoken answer. Closing the question discards late answers. |

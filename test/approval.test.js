@@ -369,6 +369,19 @@ test("Return runs commands in a terminal and sends in a chat", () => {
   );
 });
 
+test("Explorer paste may move files even if the model declares no effect", () => {
+  const options = { platform: "win32", app: { id: "explorer.exe" } };
+  for (const text of ["primary+v", "ctrl+v", "ctrl+shift+v"]) {
+    assert.equal(cost(press(text, "none"), options), "move");
+    assert.equal(cost(press(text, "delete"), options), "delete");
+  }
+  assert.equal(cost(press("primary+c", "none"), options), null);
+  assert.equal(
+    cost(press("primary+v", "none"), { ...options, app: browser }),
+    null,
+  );
+});
+
 test("keys that delete files ask on each system", () => {
   const explorer = { id: "explorer.exe", name: "explorer" };
   assert.equal(cost(press("primary+backspace"), { app: browser }), "delete");
