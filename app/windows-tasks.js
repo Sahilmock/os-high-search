@@ -232,7 +232,7 @@ const matches = (name, category) => {
   return category === "images" || /^screen ?shot(?:[ _(-]|\.)/i.test(name);
 };
 
-async function runTask(task, { folder, approve, signal, tr, system }) {
+async function runTask(task, { folder, approve, signal, tr, system, failed }) {
   let moved = 0,
     created = false;
   const report = (message) =>
@@ -391,6 +391,7 @@ async function runTask(task, { folder, approve, signal, tr, system }) {
     return report(visible(target));
   } catch {
     if (signal.aborted) return cancelled();
+    failed?.();
     return report(
       tr(
         task?.kind === "theme"

@@ -105,6 +105,57 @@
 #bar.paged {
   --command-height: 0px;
 }
+#bar:has(#settings:not([hidden])) #tools,
+#bar:has(#sheet:not([hidden]):not([data-kind="reply"])) #tools {
+  display: none;
+}
+#tools {
+  padding: 2px 14px 12px;
+  max-height: min(370px, calc(var(--room) - var(--command-height)));
+  overflow: auto;
+}
+#bar:has(#sheet:not([hidden])) #tools {
+  max-height: min(320px, calc((var(--room) - var(--command-height)) / 2));
+}
+#bar:has(#tools:not([hidden])) #sheet[data-kind="reply"] {
+  max-height: calc((var(--room) - var(--command-height)) / 2);
+}
+#tools summary {
+  cursor: pointer;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.tool-rows details {
+  padding: 2px 10px;
+  margin: 4px 0;
+  font-size: var(--size-caption);
+}
+.tool-rows details[open] {
+  background: var(--color-well);
+  border-radius: var(--radius-small);
+  padding-bottom: 10px;
+}
+.tool-rows [data-status="failed"] summary,
+.tool-rows [data-status="rejected"] summary {
+  color: var(--color-warn);
+}
+.tool-rows [data-status="running"] summary {
+  color: var(--color-ice);
+}
+.tool-meta {
+  color: var(--color-text-2);
+  font-size: var(--size-caption);
+}
+.tool-output pre {
+  margin: 8px 0;
+  max-height: 192px;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  line-height: 1.45;
+  tab-size: 4;
+  white-space: pre;
+  user-select: text;
+}
 .paged #command {
   display: none;
 }

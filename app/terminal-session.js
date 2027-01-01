@@ -3,6 +3,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { StringDecoder } = require("node:string_decoder");
 const { ToolError } = require("./direct-tools");
 
 // Send one line at a time. Completion requires a fresh token on BOTH pipes,
@@ -33,6 +34,34 @@ function script(command, marker, windows) {
     marker +
     "\\n' >&2\n"
   );
+}
+
+// Keep incomplete UTF-8, credentials and the two protocol markers off the UI.
+function streamLines(marker, write) {
+  const decoder = new StringDecoder("utf8");
+  let pending = "",
+    privateKey = false,
+    oversized = false;
+  return (chunk, final = false) => {
+    const text = pending + (final ? decoder.end() : decoder.write(chunk));
+    const lines = text.split("\n");
+    pending = final ? "" : lines.pop();
+    const visible = [];
+    for (const line of lines) {
+      if (line.startsWith(marker)) continue;
+      if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(line)) privateKey = true;
+      if (privateKey || oversized) {
+        if (/-----END [A-Z ]*PRIVATE KEY-----/.test(line)) privateKey = false;
+        oversized = false;
+        visible.push("[redacted]");
+      } else visible.push(line);
+    }
+    if (pending.length > 65536) {
+      oversized = true;
+      pending = "";
+    }
+    if (visible.length) write(visible.join("\n") + (final ? "" : "\n"));
+  };
 }
 
 class TerminalSession {
@@ -84,7 +113,7 @@ class TerminalSession {
           : ["--noprofile", "--norc", "-s"];
     const child = (this.child = this.spawn(file, args, {
       cwd: options.cwd,
-      env: options.env,
+      env: { ...options.env, PYTHONUNBUFFERED: "1" },
       windowsHide: true,
       stdio: "pipe",
     }));
@@ -118,6 +147,12 @@ class TerminalSession {
       done = {},
       previous = { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
     const separator = Buffer.from(marker);
+    const streams = {};
+    if (options.onOutput)
+      for (const key of ["stdout", "stderr"])
+        streams[key] = streamLines(marker, (text) =>
+          options.onOutput(key, text),
+        );
     let bytes = 0;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -130,6 +165,7 @@ class TerminalSession {
       const end = (reason) => {
         clearTimeout(timer);
         this.active = null;
+        for (const stream of Object.values(streams)) stream(null, true);
         if (this.signal.aborted) return reject(this.signal.reason);
         const data = (key) =>
           done[key] ?? Buffer.concat(chunks[key]).toString("utf8");
@@ -148,6 +184,7 @@ class TerminalSession {
             chunks[key].push(chunk.subarray(0, options.maxBuffer - bytes));
             return this.close("Output limit reached. Shell reset.");
           }
+          streams[key]?.(chunk);
           bytes += chunk.length;
           chunks[key].push(chunk);
           // Only join the complete buffer when a marker line might be finished.

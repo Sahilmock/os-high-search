@@ -488,12 +488,21 @@ function terminalEnv() {
 function redact(s) {
   return String(s ?? "")
     .replace(/\x1b\[[0-9;]*m/g, "")
+    .replace(/(https?:\/\/)[^\s/]*@/gi, "$1[redacted]@")
+    .replace(
+      /(?:authorization|cookie|set-cookie)\s*:\s*[^\r\n]*/gi,
+      "[redacted]",
+    )
+    .replace(
+      /(?:--?)(?:password|passwd|token|api[-_]?key|secret|access[-_]?token)\s+(?:"[^"]*"|'[^']*'|\S+)/gi,
+      "[redacted]",
+    )
     .replace(
       /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
       "[redacted]",
     )
     .replace(
-      /(?:password|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)/gi,
+      /(?:password|passwd|secret|token|api[_-]?key|authorization|cookie)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)/gi,
       "[redacted]",
     )
     .replace(
@@ -514,7 +523,7 @@ function output(text) {
 }
 async function run_terminal(
   args,
-  { approve, signal, session, log, automatic } = {},
+  { approve, signal, session, log, automatic, record, completed, manual } = {},
 ) {
   validateDirect("run_terminal", args);
   let {
@@ -535,22 +544,46 @@ async function run_terminal(
   if (/^[\\/]{2}/.test(directory) || !(await fs.stat(directory)).isDirectory())
     throw new ToolError("Invalid directory.");
   signal?.throwIfAborted();
-  const recipe = await automatic?.(command, directory);
+  const key = JSON.stringify([
+    process.platform === "win32" ? directory.toLowerCase() : directory,
+    command,
+  ]);
+  if (completed?.has(key)) {
+    const error =
+      "Already completed here. No command ran. Use the previous result.";
+    record?.finish("rejected", error);
+    throw new ToolError(error);
+  }
+  const recipe = !manual && (await automatic?.(command, directory));
+  let permission = "automatic";
   signal?.throwIfAborted();
   if (!recipe) {
-    const accepted = await approve({
-      kind: "run",
-      hand: true,
-      step: {
-        action: "run_terminal",
-        effect: "run",
-        logged: !!log,
-        persistent: !!session,
+    permission = "approved";
+    record?.phase("waiting", "waiting", directory);
+    const accepted = await approve(
+      {
+        kind: "run",
+        hand: true,
+        step: {
+          action: "run_terminal",
+          effect: "run",
+          logged: !!log,
+          persistent: !!session,
+        },
+        words: directory + "\n" + command,
+        signal: signal ?? new AbortController().signal,
       },
-      words: directory + "\n" + command,
-      signal: signal ?? new AbortController().signal,
-    });
-    if (accepted === false) throw new Declined("Action cancelled");
+      {
+        manual,
+        automatic: () => {
+          permission = "automatic";
+        },
+      },
+    );
+    if (accepted === false) {
+      record?.finish("rejected");
+      throw new Declined("Action cancelled");
+    }
     if (accepted !== true) throw new ToolError("Approval unavailable.");
   }
   if ((await fs.realpath(cwd)) !== directory)
@@ -564,10 +597,11 @@ async function run_terminal(
     env: terminalEnv(),
     maxBuffer: 8 * 1024 * 1024,
   };
+  record?.phase("running", permission, directory);
   const result = recipe
     ? await recipe(options)
     : session
-      ? await session.run(command, options)
+      ? await session.run(command, { ...options, onOutput: record?.write })
       : await new Promise((resolve, reject) => {
           const child = cp.exec(
             command,
@@ -599,6 +633,7 @@ async function run_terminal(
           child?.stdin?.end();
         });
   signal?.throwIfAborted();
+  if (result.exitCode === 0 && !result.error) completed?.add(key);
   const stdout = redact(result.stdout),
     stderr = redact(result.stderr);
   const response = {

@@ -2115,6 +2115,45 @@ test("router waits for command review and returns JSON without desktop input", a
   });
   assert.deepEqual(actions, []);
 });
+test("unrelated commands require review and failed commands cannot finish through a plan", async (t) => {
+  const authorize = t.mock.fn(async () => true);
+  const run = t.mock.fn(async () => ({
+    exitCode: 1,
+    stdout: "",
+    stderr: "failed",
+  }));
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: authorize,
+    createShell: () => ({ run }),
+  });
+  await start(bot);
+  await bot.ask("Run npm test in the terminal");
+  await bot.receive({
+    calls: [
+      {
+        name: "run_terminal",
+        id: "unrelated",
+        args: { command: "git status", cwd: process.cwd() },
+      },
+    ],
+  });
+  assert.equal(authorize.mock.calls[0].arguments[1].manual, true);
+  await bot.receive({ done: true });
+  await bot.receive({
+    calls: [{ name: "plan", id: "p", args: { items: ["test"], completed: 1 } }],
+  });
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "All checks passed.\nDONE", done: true });
+  assert.deepEqual(answers, []);
+});
+test("a success claim without a tool result is withheld", async (t) => {
+  const { bot, answers } = setup(t, "gemini", { directTools: true });
+  await start(bot);
+  await bot.ask("Run the terminal command");
+  await bot.receive({ delta: "I ran the command.\nDONE", done: true });
+  assert.deepEqual(answers, ["Paused. Ask to continue."]);
+});
 test("invalid terminal calls block DONE and allow a corrected call", async (t) => {
   const run = t.mock.fn(async () => ({
     exitCode: 0,
@@ -2129,6 +2168,10 @@ test("invalid terminal calls block DONE and allow a corrected call", async (t) =
     createShell: () => ({ run }),
   });
   const fail = t.mock.method(bot, "fail");
+  const history = [];
+  bot.recordTool = require("../app/tool-history").toolHistory((batch) =>
+    history.push(...batch),
+  );
   const ws = await start(bot);
   await bot.ask("Run a terminal check");
   const args = { command: "check", cwd: process.cwd() };
@@ -2153,7 +2196,6 @@ test("invalid terminal calls block DONE and allow a corrected call", async (t) =
   assert.equal(label, "[opensky:directBatch] rejected");
   assert.deepEqual(JSON.parse(details), {
     name: "run_terminal",
-    args: { ...args, extra: true, token: "[redacted]" },
     reason: "Unexpected argument.",
   });
   await bot.receive({ done: true });
@@ -2168,6 +2210,14 @@ test("invalid terminal calls block DONE and allow a corrected call", async (t) =
   await bot.receive({ done: true });
   await bot.receive({ delta: "Verified.\nDONE", done: true });
   assert.deepEqual(answers, ["Verified."]);
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.deepEqual(
+    history
+      .filter((item) => item.duration !== undefined)
+      .map((item) => item.status),
+    ["rejected", "completed"],
+  );
+  assert.match(history[0].result, /Unexpected argument/);
   assert.equal(fail.mock.callCount(), 0);
   assert.deepEqual(errors, []);
 });
@@ -2295,13 +2345,13 @@ test("terminal plan survives progress text, bad cwd, repairs and more than 20 co
   assert.match(prompt, /1 ✓ Check tools/);
   assert.match(prompt, /2 ▸ Build/);
   assert.match(prompt, /check.*exit 0/);
-  for (let i = 0; i < 22; i++) await run(i % 2 ? "check" : "fix");
+  for (let i = 0; i < 22; i++) await run("check " + i);
   assert.equal(exec.mock.callCount(), 23);
   await run({ items: ["Check tools", "Build"], completed: 2 });
   await bot.receive({ delta: "Build verified.\nDONE", done: true });
   assert.deepEqual(answers, ["Build verified."]);
 });
-test("terminal allows only two consecutive repeats and stops unproductive narration", async (t) => {
+test("terminal refuses a duplicate success and stops unproductive narration", async (t) => {
   const exec = t.mock.method(
     require("node:child_process"),
     "exec",
@@ -2326,7 +2376,7 @@ test("terminal allows only two consecutive repeats and stops unproductive narrat
   await run("1");
   await run("2");
   await assert.rejects(run("3"), /Paused/);
-  assert.equal(exec.mock.callCount(), 2);
+  assert.equal(exec.mock.callCount(), 1);
   for (let i = 0; i < 3; i++)
     await bot.receive({ delta: "Working.", done: true });
   assert.match(answers[0], /Paused/);

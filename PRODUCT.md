@@ -138,7 +138,7 @@ Opensky counts calls locally. If Gemini says it reached the limit early during a
 
 For a test form, identify the test site and supply only dummy values. Leave real sign-ins to the person.
 
-**Developer commands.** Gemini Live can propose a non-interactive command. Check the folder and the entire command before choosing Allow. Even with routine questions off, every command needs a click or keyboard approval. Voice can’t approve. The command runs with your account’s permissions. The AI provider receives output, so avoid anything that could reveal secrets. Each command has up to three minutes after approval. Stop can’t undo changes already made. One window only and workflow lessons exclude these direct tools.
+**Developer commands.** Gemini Live can propose a non-interactive command. Check the folder and the entire command before choosing Allow. By default each command needs click or keyboard approval, even with routine questions off. Voice can’t approve. The command runs with your account’s permissions. The AI provider receives output, so avoid anything that could reveal secrets. Each command has up to three minutes after approval. Stop can’t undo changes already made. One window only and workflow lessons exclude these direct tools.
 
 ### The 14 actions
 
@@ -184,7 +184,11 @@ A checklist of up to 40 items stays with the request. The AI receives the task, 
 
 **Optional Jarvis mode.** This local build uses startup environment variables. No settings are changed by default. Set `OPENSKY_JARVIS_ROOT` to one trusted, canonical absolute project directory to permit a short list of direct operations without a dialog. See [permissions and logging](SECURITY.md#while-gemini-live-is-listening) before enabling this. Clear the variable and restart to disable it.
 
-Set `OPENSKY_AUTO_TERMINAL=1` before startup to automatically approve terminal commands outside the destructive-command denylist. Matching commands still open a manual review. The app prints each decision and a redacted command to the console. This mode grants broad shell access. Set the variable to `0` and restart to restore individual shell reviews.
+Set `OPENSKY_AUTO_TERMINAL=1` before startup to automatically approve eligible commands. The request must name the proposed program or match the whole command. Compound and multiline commands need a whole-command match. Opensky checks its destructive-command denylist before automatic approval. Matching commands still open a manual review. The app prints each decision and a redacted command to the console. This mode grants broad shell access. Set the variable to `0` and restart to restore individual shell reviews.
+
+**Tool history.** Expand a row to inspect the request and its local result. Terminal rows open automatically, with a scrolling transcript, separate output and error streams, and the exit code when available. Copy takes the displayed text. The bar keeps up to 64 recent records in memory with the last 16,384 characters per stream. Clear history removes finished rows. A new row records each retry. Opensky normalizes line endings and blocks a second execution of a successful command in the same starting folder within a request. A failed terminal command needs a successful command before DONE.
+
+<img src="design/screens/bar-tools.jpg" width="352" alt="Tool history with running, failed and rejected commands">
 
 ## Setup
 

@@ -38,6 +38,19 @@ const { ProxiedSocket } = require("./proxy");
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
 const terminalLimit = 80;
+// Only the person's words can establish scope for automatic execution.
+// A generic request to use the terminal can still require manual approval.
+function needsTerminalReview(turn, command) {
+  const request = turn.original ?? turn.heard ?? "";
+  if (!request.trim()) return true;
+  if (request.trim() === command.trim()) return false;
+  const program = /^\s*([\w.-]+)/.exec(command)?.[1]?.toLowerCase();
+  if (!program || /[;&|\r\n]/.test(command)) return true;
+  return !request
+    .toLowerCase()
+    .split(/[^\w.-]+/)
+    .includes(program);
+}
 const fileHint =
   "Use path (and before/after for edit_file) exactly as documented.";
 const directHints = {
@@ -585,7 +598,9 @@ class Gemini {
     });
   }
   send(message) {
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message));
+    if (this.ws?.readyState !== 1) return false;
+    this.ws.send(JSON.stringify(message));
+    return true;
   }
   startVideo() {
     const screen = this.screen;
@@ -796,6 +811,8 @@ class Gemini {
     }
     if (this.textSession && e.visible && !e.delta)
       e = { ...e, delta: e.visible };
+    // A reply already in flight cannot be evidence for the current command.
+    if (turn.terminalPending && !e.calls?.length && !e.done) return;
     if (e.delta || e.visible || e.calls?.length) turn.answered = true;
     if (e.visible && turn.written !== null) {
       const text = (turn.written ?? "") + e.visible;
@@ -805,7 +822,15 @@ class Gemini {
       if (this.direct && turn.reply && turn.reply.length < spacingLimit)
         (turn.splits ??= new Set()).add(turn.reply.length);
       turn.reply += e.delta;
-      this.status(turn.reply);
+      if (
+        !turn.terminalRounds &&
+        !turn.pending &&
+        !turn.toolFailed &&
+        !/^(?:done\b|i (?:ran|installed|executed|completed)\b)/i.test(
+          turn.reply.trim(),
+        )
+      )
+        this.status(turn.reply);
       // Audio playback can outlast the transcript by more than a second.
       if (!turn.previewed && !turn.rounds && turn.reply.trim()) {
         turn.previewed = true;
@@ -824,18 +849,33 @@ class Gemini {
       }
       if (turn.pending) return;
       let reply = restoreLinks(finalReply(turn).trim(), turn.readSites);
+      const claimsSuccess =
+        /(?:^|\n)DONE[.!]?$|\b(?:I (?:ran|executed|installed|completed)|successfully (?:ran|executed|installed)|execution succeeded)\b/i.test(
+          reply,
+        );
+      if (
+        !turn.terminalRounds &&
+        (!turn.rounds || turn.toolFailed) &&
+        claimsSuccess
+      )
+        reply = "Paused. Ask to continue.";
       if (turn.terminalRounds) {
         const marker = /(?:^|\n)DONE[.!]?$/i;
         const done =
           marker.test(reply) &&
           turn.verifiedExit &&
+          !turn.failedCommand &&
+          turn.delivered &&
+          !turn.toolFailed &&
           (!turn.checklist ||
             turn.checklist.completed === turn.checklist.items.length);
         if (done) {
           reply = reply.replace(marker, "").trim() || "Done";
+        } else if (claimsSuccess && /^(?:BLOCKED|STOPPED)\b/i.test(reply)) {
+          reply = "Paused. Ask to continue.";
         } else if (
           !/^(?:BLOCKED|STOPPED)\b/i.test(reply) &&
-          !reply.endsWith("?")
+          (!reply.endsWith("?") || claimsSuccess)
         ) {
           if (turn.again < 2 && turn.terminalRounds < terminalLimit) {
             clearReply(turn);
@@ -1015,7 +1055,7 @@ class Gemini {
     this.disconnect();
     this.connect().catch((err) => this.fail(err.message));
   }
-  async directBatch(turn, calls, web) {
+  async directBatch(turn, calls, web, records = []) {
     if (this.allowDirect?.() === false)
       throw Error("Paused · Another action is pending.");
     const file = fileTools.some((tool) => tool.name === calls[0].name);
@@ -1050,11 +1090,7 @@ class Gemini {
         rejected.set(id, "Nothing ran: " + reason + " " + directHints[name]);
         console.warn(
           "[opensky:directBatch] rejected",
-          JSON.stringify({ name, args, reason }, (key, value) => {
-            if (/password|secret|token|api[_-]?key|authorization/i.test(key))
-              return "[redacted]";
-            return typeof value === "string" ? redact(value) : value;
-          }),
+          JSON.stringify({ name, reason }),
         );
       }
     }
@@ -1078,6 +1114,7 @@ class Gemini {
       turn.terminalRounds = (turn.terminalRounds ?? 0) + 1;
       clearReply(turn);
       turn.terminalPending = true;
+      turn.delivered = false;
       this.screen.pauseUntilDesktop(signal);
       clearTimeout(this.timer);
     } else if (turn.sites && !turn.browserFallback)
@@ -1093,7 +1130,8 @@ class Gemini {
     turn.toolTurn = this.direct;
     turn.rounds += calls.length;
     const results = await Promise.all(
-      calls.map(async ({ id, name, args }) => {
+      calls.map(async ({ id, name, args }, index) => {
+        const record = records[index];
         let output;
         if (rejected.has(id)) {
           turn.verifiedExit = false;
@@ -1158,6 +1196,10 @@ class Gemini {
           try {
             output = await run_terminal(args, {
               approve: this.approveTerminal,
+              record,
+              completed: (turn.completed ??= new Set()),
+              // A follow-up proposed by a site or the model alone needs review.
+              manual: needsTerminalReview(turn, args.command),
               signal,
               session: turn.shell,
               log: this.logCommand,
@@ -1174,7 +1216,8 @@ class Gemini {
               exitCode: -1,
             };
           }
-          turn.verifiedExit = output.exitCode === 0;
+          turn.verifiedExit = output.exitCode === 0 && !output.error;
+          turn.failedCommand = !turn.verifiedExit;
           turn.lastCommand =
             "Last command: " +
             args.command +
@@ -1182,10 +1225,23 @@ class Gemini {
             output.exitCode +
             (output.error ? " (" + output.error + ")" : "");
         }
+        const invalid = rejected.size > 0;
+        const failed =
+          output.error || (name === "run_terminal" && output.exitCode !== 0);
+        if (name === "run_terminal" && failed) turn.failedCommand = true;
+        if (file && !output.verified && typeof output.content !== "string")
+          turn.verifiedExit = false;
+        record?.finish(
+          invalid ? "rejected" : failed ? "failed" : "completed",
+          output,
+        );
         return { id, name, response: { output } };
       }),
     );
     if (this.turn !== turn || signal.aborted) return;
+    if (!web) clearReply(turn);
+    if (web) turn.toolFailed = results.every((r) => r.response.output.error);
+    else if (calls[0].name !== "plan") turn.toolFailed = false;
     if (turn.terminalRounds)
       results.at(-1).response.output.context = terminalContext(turn);
     for (const id of ids) turn.pending.delete(id);
@@ -1204,10 +1260,30 @@ class Gemini {
     const messages = this.direct
       ? this.wire.directResults(results, !!turn.pending)
       : this.wire.results(results, null, !!turn.pending);
-    for (const message of messages) this.send(message);
+    const delivered = messages
+      .map((message) => this.send(message))
+      .every(Boolean);
+    if (!web) turn.delivered = delivered;
   }
   async execute(turn, calls) {
-    if (calls.every((c) => this.seen.has(c.id))) return;
+    const records = calls.map((call) =>
+      this.recordTool?.(call?.name, call?.args, turn.controller.signal),
+    );
+    try {
+      return await this.executeCalls(turn, calls, records);
+    } catch (error) {
+      for (const record of records) record?.finish("rejected", error.message);
+      throw error;
+    } finally {
+      for (const record of records) record?.finish("rejected", oneAtATime);
+    }
+  }
+  async executeCalls(turn, calls, records) {
+    if (calls.every((c) => this.seen.has(c.id))) {
+      for (const record of records)
+        record?.finish("rejected", "Duplicate tool call. Nothing ran.");
+      return;
+    }
     const web = calls.every(
       (c) => c.name === "web_search" || c.name === "fetch_url",
     );
@@ -1225,8 +1301,8 @@ class Gemini {
     turn.capture = 0;
     try {
       if (calls.some((c) => c.name !== "desktop"))
-        await this.directBatch(turn, calls, web);
-      else await this.desktopBatch(turn, calls);
+        await this.directBatch(turn, calls, web, records);
+      else await this.desktopBatch(turn, calls, records);
     } finally {
       const end = Date.now(),
         capture = initial + turn.capture,
@@ -1237,7 +1313,7 @@ class Gemini {
       );
     }
   }
-  async desktopBatch(turn, calls) {
+  async desktopBatch(turn, calls, records = []) {
     const single = !!(turn.builtin || turn.target);
     // It can also send the next call while the first one still runs. The result
     // of the first one brings the new picture.
@@ -1447,6 +1523,15 @@ class Gemini {
               (cutAt[i] + 1) +
               " and later were not sent. Inspect this page first.";
         }
+        turn.toolFailed = !!(
+          skip ||
+          unsent ||
+          /not sent|failed|unverified/i.test(feedback)
+        );
+        records[i]?.finish(
+          skip ? "rejected" : turn.toolFailed ? "failed" : "completed",
+          feedback,
+        );
         results.push({
           id: calls[i].id,
           name: "desktop",

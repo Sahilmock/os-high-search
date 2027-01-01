@@ -165,6 +165,8 @@ Stop works from every state and goes straight to Idle.
 
 ### The bar
 
+In `bar-tools`, expand Tool history to inspect a call, copy its output, or clear finished records. A refusal or failure keeps its own row. Subsequent attempts have separate rows. Stop remains in the command row.
+
 | State | Starts when | Ends when | Screen |
 | --- | --- | --- | --- |
 | Idle | It opens and listening is off, or Stop was pressed. Pointing at it reveals Settings without moving the microphone | The shortcut or Escape hides it | `bar` |

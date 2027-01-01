@@ -3810,6 +3810,27 @@
                 ),
               ),
             settings: () => dock(PAGES[S.page || "main"]()),
+            tools: () =>
+              dock(
+                sheet(
+                  bar("work", "Running"),
+                  `<details open><summary>Tool history · 3</summary>
+                  <details open style="padding:10px;background:var(--color-well);border-radius:var(--radius-small);margin:8px 0">
+                  <summary>run_terminal · Running</summary>
+                  <p style="color:var(--color-text-2);margin:8px 0">Approved · 1.2 s</p>
+                  <pre style="overflow:auto">C:\\Project
+› Get-Process | Select Name,Id
+
+stdout
+Name            Id
+Opensky       1840
+python        2904</pre>
+                  <button class="btn sec sm" style="margin-top:10px">Copy</button></details>
+                  <details><summary>run_terminal · Failed · exit 1</summary><pre>stderr
+File not found</pre></details>
+                  <details><summary>run_terminal · Rejected</summary>Permission declined</details></details>`,
+                ),
+              ),
             long: () =>
               dock(
                 sheet(
@@ -5768,6 +5789,12 @@
               "Working",
               "Says what it is doing, with Stop always there.",
               () => mode("work"),
+            ],
+            [
+              "bar-tools",
+              "Tool history",
+              "Expand a tool to inspect or copy its local result.",
+              () => mode("tools"),
             ],
             [
               "bar-pointer",

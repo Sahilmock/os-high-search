@@ -190,7 +190,7 @@
       "artifactName": "Opensky-${version}-win-${arch}-Setup.exe"
     },
     "directories": {
-      "output": "dist/Opensky-Fast-Terminal-V2"
+      "output": "dist/Opensky-Fast-Terminal-V3"
     }
   },
   "devDependencies": {

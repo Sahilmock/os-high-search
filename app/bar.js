@@ -38,7 +38,10 @@ video.muted = true;
 let size = { width: 240, height: 42 },
   shrink;
 const measure = document.createElement("canvas").getContext("2d");
+let tools;
 function wantedWidth() {
+  if (tools && !$("tools").hidden && $("settings").hidden)
+    return $("tools").open ? Math.min(480, screen.availWidth || 480) : 352;
   if (!$("sheet").hidden || !$("settings").hidden) return 352;
   // Pointing at the bar shows Settings in the field's room. Growing from the
   // center would move the microphone out from under the pointer.
@@ -244,6 +247,8 @@ function reply(text) {
 // Replacing the sheet on each update drops keyboard focus and text selection.
 function showReply(text) {
   const next = reply(text);
+  if (tools && !$("tools").hidden && !lesson)
+    next.prepend(h("strong.tool-meta", null, tr("AI reply")));
   const current = document.querySelector("#sheet .reply");
   if (!current) return openSheet("reply", next);
   const top = current.scrollTop;
@@ -565,6 +570,7 @@ function typing() {
 }
 // A key pressed anywhere else in the bar, such as on Stop.
 function typeInstead(e) {
+  if (tools && e.target.closest?.("#tools")) return;
   if (e.target === input || !typable()) return;
   if (e.metaKey || e.ctrlKey || e.altKey || [...e.key].length !== 1) return;
   if (e.key === " " && e.target.closest?.("button")) return;
@@ -852,6 +858,10 @@ function record(seconds) {
 }
 sky.on("ui", async (name, data) => {
   switch (name) {
+    case "tools":
+      tools ??= toolPanel($("tools"));
+      tools(data);
+      break;
     case "prefs":
       applyPrefs(data);
       break;

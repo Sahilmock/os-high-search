@@ -323,6 +323,19 @@ let config = {},
   startedAtLogin = false;
 let toBar = (...message) => bar.webContents.send(...message);
 const ui = (name, data) => bar && !bar.isDestroyed() && toBar("ui", name, data);
+const { toolHistory } = require("./tool-history");
+const recordTool = toolHistory((batch) => {
+  ui("tools", batch);
+  if (
+    busy &&
+    !reviewing() &&
+    visibility?.parked &&
+    batch.some(
+      (item) => item.name === "run_terminal" && item.status === "running",
+    )
+  )
+    visibility.restore();
+});
 // What the menu says while something happens.
 let doingNow = "";
 const status = (text) => {
@@ -2513,6 +2526,25 @@ function countInput() {
   counting.unref?.();
 }
 async function act(steps, localOnly = false, checkCapture) {
+  const record = recordTool("desktop", steps, guard.signal);
+  try {
+    const output = await performActions(steps, localOnly, checkCapture);
+    record.finish(
+      guard.unverified || guard.skipped || guard.unverifiedClick
+        ? "failed"
+        : "completed",
+      output,
+    );
+    return output;
+  } catch (error) {
+    record.finish(
+      /cancel/i.test(error.message) ? "cancelled" : "failed",
+      error.message,
+    );
+    throw error;
+  }
+}
+async function performActions(steps, localOnly = false, checkCapture) {
   validate(steps);
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
@@ -3358,6 +3390,7 @@ function connect() {
       )) ||
     undefined;
   const client = new Client(key, {
+    recordTool,
     createShell: (signal) =>
       new TerminalSession(signal, {
         login: process.env.OPENSKY_LOGIN_SHELL === "1",
@@ -3383,7 +3416,7 @@ function connect() {
       !request?.readOnly &&
       !reviewing() &&
       busy,
-    approveTerminal: async (proposal) => {
+    approveTerminal: async (proposal, policy) => {
       const token = epoch;
       if (
         windowOnly.active ||
@@ -3394,7 +3427,7 @@ function connect() {
         !busy
       )
         return undefined;
-      if (process.env.OPENSKY_AUTO_TERMINAL === "1") {
+      if (!policy?.manual && process.env.OPENSKY_AUTO_TERMINAL === "1") {
         const command = String(proposal.words ?? "")
           .split("\n")
           .slice(1)
@@ -3405,7 +3438,10 @@ function connect() {
           ask ? "asking:" : "auto:",
           redact(command),
         );
-        if (!ask) return true;
+        if (!ask) {
+          policy?.automatic();
+          return true;
+        }
       }
       // Approval keys belong to the question, not to a desktop takeover.
       disarm();
@@ -3495,7 +3531,7 @@ function connect() {
       bindScreen(frame, {
         display: left.pictures.includes(frame) ? left.display : shared(),
         guard,
-        act,
+        act: Client === Gemini ? performActions : act,
         shared,
         reviewing,
         reviewCount,
@@ -3519,7 +3555,8 @@ function connect() {
       numbers.clear();
     },
     act: async (steps, localOnly) => {
-      if (!localOnly) return act(steps);
+      if (!localOnly)
+        return Client === Gemini ? performActions(steps) : act(steps);
       const token = epoch;
       await followScreen({ pointer: atPointer(steps) });
       if (token !== epoch) throw Error("Cancelled");
@@ -3933,13 +3970,18 @@ async function runBrowser(command) {
       hands.strokes === now.strokes
     );
   };
+  const record = recordTool("browser", command, signal);
   try {
-    if (command.action === "invalid")
+    if (command.action === "invalid") {
+      record.finish("rejected", browserMessage("refused"));
       return finish(tr(browserMessage("refused")), "reply");
-    if (command.action === "open") await browser.open(command.url, { signal });
+    }
+    let output;
+    if (command.action === "open")
+      output = await browser.open(command.url, { signal });
     else if (command.action === "close") browser.close();
     else
-      await browser.perform(command, {
+      output = await browser.perform(command, {
         signal,
         check,
         approve: async (control) => {
@@ -3947,6 +3989,7 @@ async function runBrowser(command) {
             ? await driver.approvalKeys(signal).catch(() => false)
             : !driver.gnome;
           if (!check()) return false;
+          record.phase("waiting", "waiting");
           const accepted = await approve(browserProposal(control), tr, {
             locale,
             display: primary(),
@@ -3958,14 +4001,21 @@ async function runBrowser(command) {
               visibility.review(visible);
             },
           });
+          if (!accepted) record.finish("rejected");
+          else record.phase("running", "approved");
           // The answer belongs to this review. Any click or key after it
           // invalidates the approval before dispatch in the isolated page.
           hands = guard.hands();
           return accepted === true && !signal.aborted;
         },
       });
+    record.finish("completed", output);
     if (token === epoch && !signal.aborted) finish(tr("Done"));
   } catch (error) {
+    record.finish(
+      error.code === "cancelled" ? "cancelled" : "failed",
+      browserMessage(error.code),
+    );
     if (token !== epoch || signal.aborted) return;
     finish(
       tr(browserMessage(error?.code)),
@@ -4092,18 +4142,33 @@ function manageLearning(input, editor) {
 }
 // No model dispatch, committed workflow, retry button or synthetic approval.
 // A file or registry operation names its target independently of keyboard focus.
-function localWindowsTask(task) {
+async function localWindowsTask(task) {
   const { signal } = guard;
-  return runTask(task, {
-    folder: (name) => app.getPath(name),
-    signal,
-    tr,
-    approve: async (proposal) => {
-      if (signal.aborted || reviewing() || windowOnly.active) return false;
-      const accepted = await guard.approve(proposal);
-      return !!accepted && !signal.aborted && !windowOnly.active;
-    },
-  });
+  const record = recordTool("windows", task, signal);
+  try {
+    let failed = false;
+    const output = await runTask(task, {
+      failed: () => {
+        failed = true;
+      },
+      folder: (name) => app.getPath(name),
+      signal,
+      tr,
+      approve: async (proposal) => {
+        if (signal.aborted || reviewing() || windowOnly.active) return false;
+        record.phase("waiting", "waiting");
+        const accepted = await guard.approve(proposal);
+        if (!accepted) record.finish("rejected");
+        else record.phase("running", "approved");
+        return !!accepted && !signal.aborted && !windowOnly.active;
+      },
+    });
+    record.finish(failed ? "failed" : "completed", output);
+    return output;
+  } catch (error) {
+    record.finish("failed", error.message);
+    throw error;
+  }
 }
 async function runWindowsTask(task) {
   if (reviewing()) return;
@@ -4505,6 +4570,8 @@ else
       });
     if (mac) redraw = new Redraw(overlay, coverScreen);
     bar = windowFor("bar", compact);
+    // Keep local execution history out of Windows screen capture.
+    if (windows) bar.setContentProtection(true);
     if (windows) trueFocus(bar, () => driver.active());
     toBar = mail(bar.webContents);
     visibility = new Visibility(bar, driver, driver.leaving && barLeaves);
