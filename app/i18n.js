@@ -808,6 +808,10 @@ const korean = {
   "Send this?": "보낼까요?",
   "Don’t send": "보내지 않음",
   "Run this command?": "이 명령을 실행할까요?",
+  "Shell changes last for this request.":
+    "셸 변경 사항은 이 요청이 끝날 때까지 유지됩니다.",
+  "Opensky saves a local command log.":
+    "Opensky가 이 컴퓨터에 명령 로그를 저장합니다.",
   "Your AI provider will receive the command output.":
     "명령 실행 결과가 AI 제공업체에 전송됩니다.",
   "Don’t run": "실행 안 함",
@@ -1876,6 +1880,8 @@ const simplifiedChinese = {
   "Send this?": "要发送吗？",
   "Don’t send": "不发送",
   "Run this command?": "要运行此指令吗？",
+  "Shell changes last for this request.": "Shell 更改将保留到此请求结束。",
+  "Opensky saves a local command log.": "Opensky 会在本机保存命令日志。",
   "Your AI provider will receive the command output.":
     "指令输出将发送给你的 AI 提供商。",
   "Don’t run": "不运行",
@@ -2964,6 +2970,8 @@ const traditionalChinese = {
   "Send this?": "要傳送嗎？",
   "Don’t send": "不傳送",
   "Run this command?": "要執行此指令嗎？",
+  "Shell changes last for this request.": "Shell 變更將保留到此要求結束。",
+  "Opensky saves a local command log.": "Opensky 會在本機儲存指令日誌。",
   "Your AI provider will receive the command output.":
     "指令輸出將傳送給你的 AI 供應商。",
   "Don’t run": "不執行",

@@ -3342,7 +3342,31 @@ function connect() {
         beforeNextStep = showStop();
     }, 600);
   }
+  const {
+    TerminalSession,
+    writeLog,
+    projectMode,
+    configFile,
+  } = require("./terminal-session");
+  const automatic =
+    (process.env.OPENSKY_TERMINAL_LOGS !== "0" &&
+      projectMode(
+        process.env.OPENSKY_JARVIS_ROOT,
+        process.env.OPENSKY_JARVIS_NODE,
+      )) ||
+    undefined;
   const client = new Client(key, {
+    createShell: (signal) =>
+      new TerminalSession(signal, {
+        login: process.env.OPENSKY_LOGIN_SHELL === "1",
+      }),
+    logCommand:
+      process.env.OPENSKY_TERMINAL_LOGS === "0" ? undefined : writeLog,
+    automatic,
+    createFileAccess: () =>
+      configFile(automatic?.root, process.env.OPENSKY_JARVIS_FILE),
+    textMode: process.env.OPENSKY_LIVE_TEXT === "1",
+    thinkingBudget: Number(process.env.OPENSKY_LIVE_THINKING),
     prepare,
     tr: trace,
     provider: mode,
@@ -3366,19 +3390,24 @@ function connect() {
         proposal.signal.aborted ||
         !busy
       )
-        return false;
+        return undefined;
       // Approval keys belong to the question, not to a desktop takeover.
       disarm();
-      const accepted = await guard.approve(proposal);
-      if (token === epoch && busy && !proposal.signal.aborted) arm();
-      return (
-        !!accepted &&
-        token === epoch &&
-        !proposal.signal.aborted &&
-        !windowOnly.active &&
-        busy &&
-        !request?.readOnly
-      );
+      try {
+        const accepted = await guard.approve(proposal);
+        if (
+          token !== epoch ||
+          proposal.signal.aborted ||
+          windowOnly.active ||
+          lesson ||
+          !busy ||
+          request?.readOnly
+        )
+          return undefined;
+        return !!accepted;
+      } finally {
+        if (token === epoch && busy && !proposal.signal.aborted) arm();
+      }
     },
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),

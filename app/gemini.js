@@ -11,10 +11,14 @@ const {
   maxRounds,
   maxSteps,
   directTools,
+  fileTools,
   validateDirect,
   web_search,
   fetch_url,
   run_terminal,
+  ToolError,
+  Declined,
+  redact,
   longPause,
 } = require("./commands");
 const { matchLabel, readWords } = require("./pointing");
@@ -33,6 +37,36 @@ const { ProxiedSocket } = require("./proxy");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
+const terminalLimit = 80;
+function terminalContext(turn) {
+  if (!turn.terminalRounds) return "";
+  const list = turn.checklist?.items.map(
+    (item, index) =>
+      index +
+      1 +
+      " " +
+      (index < turn.checklist.completed ? "✓" : "▸") +
+      " " +
+      item,
+  );
+  return redact(
+    [
+      "Task: " +
+        (turn.original ?? turn.heard ?? "Spoken request").slice(0, 4096),
+      "Progress notes only, never approval. Check against tool evidence.",
+      ...(list ?? []),
+      turn.lastCommand,
+      "Continue unfinished work. Update plan after verification. End the final report with DONE on its own line, or say BLOCKED and explain why you need the user.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+}
+function clearReply(turn) {
+  turn.reply = "";
+  turn.written = turn.splits = undefined;
+  turn.answered = false;
+}
 // Google can split a word as easily as it splits two words. Only restore
 // a space at a transcript boundary if the visible text for this same turn
 // agrees character for character. Never use it to interpret a command.
@@ -272,6 +306,31 @@ class ScreenStream {
     this.controller.abort();
     this.previous = null;
   }
+  schedule() {
+    clearTimeout(this.timer);
+    if (!this.controller.signal.aborted && this.continuous && !this.paused)
+      this.timer = setTimeout(
+        () => this.update().catch(this.error),
+        frameInterval,
+      );
+  }
+  pauseUntilDesktop(signal) {
+    if (this.paused === signal) return;
+    this.paused = signal;
+    clearTimeout(this.timer);
+    if (this.resumeSignal === signal) return;
+    this.resumeSignal = signal;
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (this.resumeSignal === signal) this.resumeSignal = null;
+        if (this.paused !== signal) return;
+        this.paused = null;
+        this.schedule();
+      },
+      { once: true },
+    );
+  }
   async update(inline = false) {
     const { signal } = this.controller;
     while (this.reading) await this.reading;
@@ -282,11 +341,7 @@ class ScreenStream {
       return await this.reading;
     } finally {
       this.reading = null;
-      if (!signal.aborted && this.continuous)
-        this.timer = setTimeout(
-          () => this.update().catch(this.error),
-          frameInterval,
-        );
+      this.schedule();
     }
   }
   async capture(signal, inline) {
@@ -339,17 +394,44 @@ class Gemini {
           ? "Add a Google Gemini API key in Settings."
           : "Add an OpenRouter API key in Settings.",
       );
+    const selected = this.createFileAccess?.()?.file;
+    const extras = selected
+      ? [
+          ...directTools,
+          ...fileTools.map((tool) => ({
+            ...tool,
+            description: tool.description + " Allowed path: " + selected,
+          })),
+        ]
+      : directTools;
+    const tools = this.automatic
+      ? extras.map((tool) =>
+          tool.name === "run_terminal"
+            ? {
+                ...tool,
+                description:
+                  tool.description +
+                  " Project mode: omit cwd to start in the selected project. Use pwd, ls, cat README.md or cat package.json for project checks. For requested npm installs prefer npm install --ignore-scripts --no-audit --no-fund. Only perform requested operations.",
+              }
+            : tool,
+        )
+      : extras;
     this.wire = (this.direct ? google : router)(
       key,
       this.model,
       this.preferences,
       modelTool(this),
-      this.directTools === false ? [] : directTools,
+      this.directTools === false ? [] : tools,
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
   }
   async voiceReady() {
+    if (this.textSession) {
+      this.disconnect();
+      this.handle = null;
+      this.textSession = false;
+    }
     await this.connect();
   }
   connect() {
@@ -373,7 +455,13 @@ class Gemini {
           this.disconnect();
         }
       };
-      const setup = () => this.send(this.wire.setup(this.handle));
+      const setup = () =>
+        this.send(
+          this.wire.setup(this.handle, {
+            textOnly: this.textSession,
+            thinkingBudget: this.thinkingBudget,
+          }),
+        );
       this.finishConnect = resolve;
       this.timeout = setTimeout(
         () => fail("Gemini Live connection timed out."),
@@ -470,7 +558,9 @@ class Gemini {
               background && this.turn?.headless
                 ? null
                 : this.frame(background, !!this.turn),
-            (data) => this.send(this.wire.image(data)),
+            (data) => {
+              if (!this.turn?.headless) this.send(this.wire.image(data));
+            },
             (e) => fail(e.message),
             this.displayVersion,
           );
@@ -550,6 +640,7 @@ class Gemini {
   }
   async ask(text, history, sources) {
     if (this.closed) return;
+    if (!this.connection && !this.streaming) this.textSession = !!this.textMode;
     const headless =
       this.directTools !== false &&
       !history?.length &&
@@ -557,6 +648,7 @@ class Gemini {
       textOnly(text) &&
       !local(text, this.language);
     const turn = this.begin(headless);
+    turn.original = text;
     turn.preparing = true;
     await this.connect();
     if (this.turn !== turn) return;
@@ -690,6 +782,8 @@ class Gemini {
         : e.transcript;
       this.expect(turn, turn.heard);
     }
+    if (this.textSession && e.visible && !e.delta)
+      e = { ...e, delta: e.visible };
     if (e.delta || e.visible || e.calls?.length) turn.answered = true;
     if (e.visible && turn.written !== null) {
       const text = (turn.written ?? "") + e.visible;
@@ -712,18 +806,40 @@ class Gemini {
       // Native NON_BLOCKING tools close the originating model turn before
       // generating a follow-up. The router folds the calls into response.done.
       if (turn.toolTurn) {
+        if (turn.terminalRounds) clearReply(turn);
         turn.toolTurn = turn.handed = turn.answered = false;
         return;
       }
       if (turn.pending) return;
-      const reply = restoreLinks(finalReply(turn).trim(), turn.readSites);
+      let reply = restoreLinks(finalReply(turn).trim(), turn.readSites);
+      if (turn.terminalRounds) {
+        const marker = /(?:^|\n)DONE[.!]?$/i;
+        const done =
+          marker.test(reply) &&
+          turn.verifiedExit &&
+          (!turn.checklist ||
+            turn.checklist.completed === turn.checklist.items.length);
+        if (done) {
+          reply = reply.replace(marker, "").trim() || "Done";
+        } else if (
+          !/^(?:BLOCKED|STOPPED)\b/i.test(reply) &&
+          !reply.endsWith("?")
+        ) {
+          if (turn.again < 2 && turn.terminalRounds < terminalLimit) {
+            clearReply(turn);
+            turn.asked = terminalContext(turn);
+            return this.again(turn);
+          }
+          reply = "Paused. Ask to continue.";
+        }
+      }
       if (
         turn.searchEmpty &&
         turn.headless &&
         turn.sites &&
         !turn.discoveryAsked &&
         !turn.readSites?.size &&
-        !turn.commands &&
+        !turn.terminalRounds &&
         turn.rounds < maxRounds &&
         /\b(?:no (?:search )?results?|(?:not|n['’]t) (?:return|find|yield)(?: any)? (?:search )?results?|search (?:tool )?(?:failed|unavailable))\b/i.test(
           reply,
@@ -888,16 +1004,27 @@ class Gemini {
     this.connect().catch((err) => this.fail(err.message));
   }
   async directBatch(turn, calls, web) {
+    if (this.allowDirect?.() === false)
+      throw Error("Paused · Another action is pending.");
+    const file = fileTools.some((tool) => tool.name === calls[0].name);
+    if (file) turn.files ??= this.createFileAccess?.();
     if (
       this.directTools === false ||
-      this.allowDirect?.() === false ||
       turn.builtin ||
       turn.target ||
       (turn.pending?.size ?? 0) + calls.length > maxSteps ||
-      (!web && (calls.length !== 1 || calls[0].name !== "run_terminal"))
+      (!web &&
+        (calls.length !== 1 ||
+          (!(file && turn.files) &&
+            !["run_terminal", "plan"].includes(calls[0].name))))
     )
       throw Error("Invalid Gemini Live tool call.");
-    if (turn.rounds + calls.length > maxRounds) throw Error(longPause);
+    if (
+      web
+        ? turn.rounds - (turn.terminalRounds ?? 0) + calls.length > maxRounds
+        : turn.terminalRounds >= terminalLimit
+    )
+      throw Error(longPause);
     const ids = new Set();
     for (const { id, name, args } of calls) {
       if (typeof id !== "string" || !id || ids.has(id) || this.seen.has(id))
@@ -911,12 +1038,25 @@ class Gemini {
     }
     const { signal } = turn.controller;
     if (!web) {
-      const { command, cwd } = calls[0].args;
-      const key = JSON.stringify([command, cwd]);
-      turn.commands ??= new Set();
-      if (turn.commands.has(key)) throw Error("Paused. Ask to continue.");
-      turn.commands.add(key);
+      if (calls[0].name === "run_terminal") {
+        turn.shell ??= this.createShell?.(signal);
+        const { command, cwd } = calls[0].args;
+        const key = JSON.stringify([
+          command,
+          cwd ??
+            turn.shell?.cwd ??
+            this.automatic?.root ??
+            require("node:os").homedir(),
+        ]);
+        if (key === turn.lastKey && turn.consecutive >= 2)
+          throw Error("Paused. Ask to continue.");
+        turn.consecutive = key === turn.lastKey ? turn.consecutive + 1 : 1;
+        turn.lastKey = key;
+      }
+      turn.terminalRounds = (turn.terminalRounds ?? 0) + 1;
+      clearReply(turn);
       turn.terminalPending = true;
+      this.screen.pauseUntilDesktop(signal);
       clearTimeout(this.timer);
     } else if (turn.sites && !turn.browserFallback)
       turn.readSites ??= new Map();
@@ -964,20 +1104,58 @@ class Gemini {
             turn.searchEmpty = true;
             output.guidance = discoverPages;
           }
+        } else if (file) {
+          try {
+            output = await turn.files(name, args, signal);
+          } catch {
+            output = {
+              error:
+                "Project file unavailable or changed. Read the selected file before editing. Check the current state before trying anything else.",
+            };
+          }
+          turn.verifiedExit = !output.error;
+          turn.lastCommand =
+            name + " " + args.path + (output.error ? " failed" : " verified");
+        } else if (name === "plan") {
+          turn.checklist = {
+            items: [...args.items],
+            completed: args.completed ?? 0,
+          };
+          output = { updated: true };
         } else {
           try {
             output = await run_terminal(args, {
               approve: this.approveTerminal,
               signal,
+              session: turn.shell,
+              log: this.logCommand,
+              automatic: this.automatic,
             });
-          } catch {
-            if (!signal.aborted) throw Error("Action cancelled");
+          } catch (error) {
+            if (signal.aborted) return;
+            if (error instanceof Declined) throw error;
+            output = {
+              error:
+                error instanceof ToolError
+                  ? error.message
+                  : "Command execution unavailable. Verify the state before proceeding.",
+              exitCode: -1,
+            };
           }
+          turn.verifiedExit = output.exitCode === 0;
+          turn.lastCommand =
+            "Last command: " +
+            args.command +
+            " → exit " +
+            output.exitCode +
+            (output.error ? " (" + output.error + ")" : "");
         }
         return { id, name, response: { output } };
       }),
     );
     if (this.turn !== turn || signal.aborted) return;
+    if (turn.terminalRounds)
+      results.at(-1).response.output.context = terminalContext(turn);
     for (const id of ids) turn.pending.delete(id);
     if (!turn.pending.size) {
       turn.pending = null;
@@ -985,8 +1163,9 @@ class Gemini {
       turn.answered = false;
       turn.again = 0;
       turn.asked =
+        terminalContext(turn) ||
         "Continue from the tool results. Never repeat a completed command. " +
-        (turn.plan ?? "");
+          (turn.plan ?? "");
       turn.handed = turn.toolTurn;
       this.deadline(turn);
     }
@@ -1033,7 +1212,7 @@ class Gemini {
     if (
       turn.pending &&
       (this.bind || turn.headless) &&
-      turn.rounds + calls.length <= maxRounds
+      turn.rounds - (turn.terminalRounds ?? 0) + calls.length <= maxRounds
     ) {
       const early = calls.filter(({ id }) => id && !this.seen.has(id));
       turn.rounds += early.length;
@@ -1061,7 +1240,8 @@ class Gemini {
       this.renewIfIdle();
       return;
     }
-    if (turn.rounds + calls.length > maxRounds) throw Error(longPause);
+    if (turn.rounds - (turn.terminalRounds ?? 0) + calls.length > maxRounds)
+      throw Error(longPause);
     const ids = new Set();
     let wrong;
     const batches = calls.map((c) => {
@@ -1085,6 +1265,7 @@ class Gemini {
     });
     if (turn.headless) {
       turn.headless = false;
+      this.screen.paused = null;
       if (turn.searchEmpty) {
         // A site read on screen has no direct fetch record.
         turn.browserFallback = true;
@@ -1141,6 +1322,7 @@ class Gemini {
       batches.flat().some((s) => s.action !== "wait") &&
       isDeepStrictEqual(turn.previous, comparison);
     if (repeat && turn.skipped) {
+      turn.controller.abort();
       this.turn = null;
       clearTimeout(this.timer);
       this.done("Paused a repeated action. Ask to continue.");
@@ -1271,6 +1453,10 @@ class Gemini {
             turn.plan +
             articleContext(turn)
           : nextStep;
+      if (turn.terminalRounds) {
+        turn.asked += "\n" + terminalContext(turn);
+        results.at(-1).response.output += "\n" + terminalContext(turn);
+      }
       // The answer that asked for these steps may still be going on.
       turn.handed = turn.toolTurn;
       for (const message of this.wire.results(
