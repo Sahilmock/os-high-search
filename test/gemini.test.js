@@ -1973,6 +1973,154 @@ test("pipelined reads overlap, respect Stop and cannot reuse the previous deskto
   assert.equal(reads.mock.calls[2].arguments[1].signal.aborted, true);
   assert.deepEqual(errors, []);
 });
+const releaseGoal =
+  "Find the current Orbit.js LTS version and the latest Quill for Windows version. Give direct 64-bit Windows installer links from official sources. Do not download or install anything.";
+test("a release comparison survives reconnect, rejects shell work and replaces stale claims with observed links", async (t) => {
+  const researchMemory = {};
+  const options = {
+    directTools: true,
+    researchMemory,
+    frame: async () => assert.fail("unexpected screen"),
+    createShell: () => assert.fail("unexpected shell"),
+    approveTerminal: () => assert.fail("unexpected review"),
+  };
+  const orbit = "https://orbitjs.test/download/";
+  const quill = "https://quill-scm.test/windows";
+  const read = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url) =>
+      new Response(
+        url === orbit
+          ? '<h2>Current LTS v8.4.2</h2><a href="orbit-v8.4.2-x64.msi">Windows Installer</a>'
+          : '<h1>Source release 9.0.0</h1><p>Latest Quill for Windows 3.1.4</p><a href="/q-3.1.4-arm64.exe">ARM</a><a href="https://cdn.test/quill-3.1.4-64-bit.exe">64-bit installer</a>',
+      ),
+  );
+  const first = setup(t, "gemini", options);
+  const ws = await start(first.bot);
+  await first.bot.ask(releaseGoal);
+  const fetchPage = (url, id) => ({ name: "fetch_url", id, args: { url } });
+  await first.bot.receive({ calls: [fetchPage(orbit, "first")] });
+  await first.bot.receive({ done: true });
+  await first.bot.receive({ delta: "Quill has no LTS release.", done: true });
+  assert.deepEqual(first.answers, []);
+  assert.match(
+    ws.sent.at(-1).clientContent.turns[0].parts.at(-1).text,
+    /Quill/,
+  );
+  await first.bot.receive({ calls: [fetchPage(quill, "second")] });
+  await first.bot.receive({ done: true });
+  await first.bot.receive({
+    delta: "Quill 2.0.0 https://invented.test/a.exe",
+    done: true,
+  });
+  assert.match(first.answers[0], /orbit-v8\.4\.2-x64\.msi/);
+  assert.match(
+    first.answers[0],
+    /https:\/\/cdn\.test\/quill-3\.1\.4-64-bit\.exe/,
+  );
+  assert.doesNotMatch(first.answers[0], /invented|2\.0\.0|9\.0\.0|arm64/);
+  first.bot.close();
+  const { bot, answers } = setup(t, "gemini", options);
+  const next = await start(bot);
+  await bot.ask("Can you check the Quill result?");
+  assert.match(
+    next.sent.at(-1).clientContent.turns[0].parts.at(-1).text,
+    /Do not download/,
+  );
+  await bot.receive({
+    calls: [
+      { id: "wrong", name: "run_terminal", args: { command: "quill status" } },
+    ],
+  });
+  assert.match(results(next)[0].response.output.guidance, /fetch_url/);
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "BLOCKED outside repository", done: true });
+  assert.deepEqual(answers, []);
+  await bot.receive({ calls: [fetchPage(quill, "again")] });
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "No LTS.", done: true });
+  assert.match(answers[0], /orbit-v8\.4\.2-x64\.msi/);
+  assert.match(answers[0], /quill-3\.1\.4-64-bit\.exe/);
+  assert.equal(read.mock.callCount(), 3);
+});
+test("unverified releases get a bounded correction and no invented version or installer", async (t) => {
+  const { bot, answers } = setup(t, "gemini", { directTools: true });
+  await start(bot);
+  await bot.ask(
+    "Find the latest Ripple version and official Windows x64 installer link.",
+  );
+  for (let i = 0; i < 3 && !answers.length; i++)
+    await bot.receive({
+      delta: "Ripple 4.5.6 https://guessed.test/file.exe",
+      done: true,
+    });
+  assert.equal(answers.length, 1);
+  assert.match(answers[0], /unverified/i);
+  assert.doesNotMatch(answers[0], /guessed|4\.5\.6/);
+});
+test("OpenRouter research corrects a non-release result without running project tools and yields to an explicit local request", async (t) => {
+  const review = t.mock.fn(async () => false);
+  const { bot, answers } = setup(t, "routerlive", {
+    directTools: true,
+    approveTerminal: review,
+  });
+  const ws = await start(bot);
+  await bot.ask("Research the Quill migration guide on public websites.");
+  await bot.receive({ delta: "The guide covers compatibility.", done: true });
+  await bot.ask("Can you check the Quill result?");
+  assert.match(ws.sent.at(-2).item.content[0].text, /Quill migration guide/);
+  const shell = {
+    id: "shell",
+    name: "run_terminal",
+    args: { command: "quill status" },
+  };
+  await bot.receive({ calls: [shell] });
+  assert.match(JSON.parse(ws.sent.at(-2).item.output).guidance, /fetch_url/);
+  assert.equal(review.mock.callCount(), 0);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("Quill supports migration."),
+  );
+  await bot.receive({
+    calls: [
+      {
+        id: "read",
+        name: "fetch_url",
+        args: { url: "https://quill.test/guide" },
+      },
+    ],
+  });
+  await bot.receive({ delta: "Migration supported.", done: true });
+  assert.equal(answers.at(-1), "Migration supported.");
+  await bot.ask("Run quill status in my local repository using the terminal.");
+  assert.doesNotMatch(ws.sent.at(-2).item.content[0].text, /migration guide/);
+  await assert.rejects(
+    bot.receive({ calls: [{ ...shell, id: "local" }] }),
+    /cancelled/,
+  );
+  assert.equal(review.mock.callCount(), 1);
+});
+test("a link-only browser lookup rejects a proposed click and does not retry a permission denial", async (t) => {
+  const { bot, actions, answers } = setup(t, "gemini", { directTools: true });
+  const ws = await start(bot);
+  await bot.ask("Using Chrome, " + releaseGoal);
+  await bot.receive({
+    calls: [
+      {
+        id: "click",
+        name: "desktop",
+        args: { steps: [{ action: "click", x: 100, y: 200, effect: "none" }] },
+      },
+    ],
+  });
+  assert.match(results(ws)[0].response.output, /Read-only installer/);
+  assert.deepEqual(actions, []);
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "Permission denied.", done: true });
+  assert.match(answers[0], /unverified/i);
+});
 test("a mixed or invalid tool batch has no side effects, and declining never starts a shell", async (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch", () => assert.fail());
   const exec = t.mock.method(require("node:child_process"), "exec", () =>
@@ -1984,7 +2132,7 @@ test("a mixed or invalid tool batch has no side effects, and declining never sta
     approveTerminal: review,
   });
   await start(bot);
-  await bot.ask("Research websites");
+  await bot.ask("Run npm test in the terminal");
   const search = { id: "a", name: "web_search", args: { query: "example" } };
   const shell = {
     id: "b",
@@ -2026,7 +2174,7 @@ test("public research reads three sites in parallel without a frame or desktop i
   );
   assert.deepEqual(
     ws.sent[0].setup.tools[0].functionDeclarations.map((t) => t.name),
-    ["desktop", "web_search", "fetch_url", "run_terminal"],
+    ["desktop", "web_search", "fetch_url", "run_terminal", "plan"],
   );
   assert.match(
     ws.sent.at(-1).clientContent.turns[0].parts[0].text,
@@ -2097,12 +2245,148 @@ test("router waits for command review and returns JSON without desktop input", a
   decision.resolve(true);
   await running;
   assert.equal(execute.mock.callCount(), 1);
-  assert.deepEqual(JSON.parse(ws.sent.at(-2).item.output), {
+  const { context, ...result } = JSON.parse(ws.sent.at(-2).item.output);
+  assert.match(context, /npm test/);
+  assert.deepEqual(result, {
     stdout: "ok",
     stderr: "",
     exitCode: 0,
   });
   assert.deepEqual(actions, []);
+});
+test("terminal work pauses continuous capture and does not report a failed command as DONE", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: async () => true,
+    createShell: () => ({
+      run: async () => ({ exitCode: 1, stdout: "", stderr: "failed" }),
+    }),
+  });
+  const ws = await start(bot);
+  bot.audio(Buffer.alloc(640));
+  await flush();
+  await bot.receive({ spoken: true, transcript: "run a terminal check" });
+  await bot.receive({
+    calls: [
+      {
+        name: "run_terminal",
+        id: "command",
+        args: { command: "check", cwd: process.cwd() },
+      },
+    ],
+  });
+  await bot.receive({ done: true });
+  assert.ok(bot.screen.paused);
+  assert.match(results(ws)[0].response.output.context, /exit 1/);
+  await bot.receive({ delta: "DONE", done: true });
+  assert.deepEqual(answers, []);
+  await bot.receive({ delta: "BLOCKED. Check failed.", done: true });
+  assert.deepEqual(answers, ["BLOCKED. Check failed."]);
+  assert.ok(!bot.screen.paused);
+});
+test("typed Live text preserves paths, thinking is opt-in and voice stays audio", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    textMode: true,
+    thinkingBudget: 1024,
+    directTools: true,
+  });
+  const asking = bot.ask("Explain npm test");
+  const ws = bot.ws;
+  ws.open();
+  const config = ws.sent[0].setup.generationConfig;
+  assert.deepEqual(config.responseModalities, ["TEXT"]);
+  assert.deepEqual(config.thinkingConfig, { thinkingBudget: 1024 });
+  ws.message({ setupComplete: {} });
+  await asking;
+  const text = "C:\\example\\index.js --test";
+  ws.message({
+    serverContent: { modelTurn: { parts: [{ text }] }, turnComplete: true },
+  });
+  assert.deepEqual(answers, [text]);
+  const voice = await start(bot);
+  assert.deepEqual(voice.sent[0].setup.generationConfig.responseModalities, [
+    "AUDIO",
+  ]);
+});
+test("terminal plan survives progress text, bad cwd, repairs and more than 20 commands", async (t) => {
+  const exec = t.mock.method(
+    require("node:child_process"),
+    "exec",
+    (_c, _o, cb) => cb(null, "ok", ""),
+  );
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: async () => true,
+    frame: async () => assert.fail(),
+  });
+  const ws = await start(bot);
+  await bot.ask("Use the terminal to build sample");
+  let sequence = 0;
+  const run = async (command, cwd = process.cwd()) => {
+    const args = typeof command === "string" ? { command, cwd } : command;
+    await bot.receive({
+      calls: [
+        {
+          id: String(++sequence),
+          name: args.command ? "run_terminal" : "plan",
+          args,
+        },
+      ],
+    });
+    await bot.receive({ done: true });
+    return results(ws)[0].response.output;
+  };
+  await run({ items: ["Check tools", "Build"], completed: 0 });
+  const bad = await run(
+    "check",
+    require("node:path").join(process.cwd(), "missing-example-cwd"),
+  );
+  assert.match(bad.error, /directory/i);
+  assert.equal(exec.mock.callCount(), 0);
+  await run("check");
+  await run({ items: ["Check tools", "Build"], completed: 1 });
+  await bot.receive({ delta: "Now building.", done: true });
+  assert.deepEqual(answers, []);
+  const prompt = ws.sent.at(-1).clientContent.turns[0].parts[0].text;
+  assert.match(prompt, /build sample/);
+  assert.match(prompt, /1 ✓ Check tools/);
+  assert.match(prompt, /2 ▸ Build/);
+  assert.match(prompt, /check.*exit 0/);
+  for (let i = 0; i < 22; i++) await run(i % 2 ? "check" : "fix");
+  assert.equal(exec.mock.callCount(), 23);
+  await run({ items: ["Check tools", "Build"], completed: 2 });
+  await bot.receive({ delta: "Build verified.\nDONE", done: true });
+  assert.deepEqual(answers, ["Build verified."]);
+});
+test("terminal allows only two consecutive repeats and stops unproductive narration", async (t) => {
+  const exec = t.mock.method(
+    require("node:child_process"),
+    "exec",
+    (_c, _o, cb) => cb(null, "ok", ""),
+  );
+  const { bot, answers } = setup(t, "routerlive", {
+    directTools: true,
+    approveTerminal: async () => true,
+  });
+  await start(bot);
+  await bot.ask("Run terminal checks");
+  const run = (id) =>
+    bot.receive({
+      calls: [
+        {
+          id,
+          name: "run_terminal",
+          args: { command: "check", cwd: process.cwd() },
+        },
+      ],
+    });
+  await run("1");
+  await run("2");
+  await assert.rejects(run("3"), /Paused/);
+  assert.equal(exec.mock.callCount(), 2);
+  for (let i = 0; i < 3; i++)
+    await bot.receive({ delta: "Working.", done: true });
+  assert.match(answers[0], /Paused/);
 });
 test("research keeps field selection, typing and submission in the same view", async (t) => {
   const { bot, actions } = setup(t);

@@ -7,6 +7,7 @@ const os = require("node:os");
 const fs = require("node:fs/promises");
 // The adapter maps internal diagnostics to fixed provider responses.
 class ToolError extends Error {}
+class Declined extends Error {}
 
 const search = "https://html.duckduckgo.com/html/";
 const string = { type: "string" };
@@ -39,11 +40,35 @@ const directTools = [
   ),
   tool(
     "run_terminal",
-    "Run a non-interactive command once after manual review. Output goes to this conversation. No secrets. cwd is an absolute local directory.",
-    { command: string, cwd: string, timeoutMs: integer(180000) },
+    "Run one non-interactive command. Output goes to this conversation. No secrets. Omit cwd to continue in the same shell. Explicit cwd must be absolute and local.",
+    { command: string, cwd: string, timeoutMs: integer(600000) },
     "command",
   ),
+  tool(
+    "plan",
+    "Set or update the terminal task checklist. Send all items in order. completed is the count verified from the start. Never include secrets.",
+    {
+      items: { type: "array", items: string, minItems: 1, maxItems: 40 },
+      completed: { type: "integer", minimum: 0, maximum: 40 },
+    },
+    "items",
+  ),
 ];
+const fileTools = [
+  tool(
+    "read_file",
+    "Read the one preselected project JSON file before editing.",
+    { path: string },
+    "path",
+  ),
+  tool(
+    "edit_file",
+    "Replace a unique literal in the last read JSON file. A backup is saved.",
+    { path: string, before: string, after: string },
+    "path",
+  ),
+];
+fileTools[1].parameters.required.push("before", "after");
 function check(value, max) {
   if (
     typeof value !== "string" ||
@@ -55,25 +80,41 @@ function check(value, max) {
   return value;
 }
 function validateDirect(name, args) {
-  const spec = directTools.find((t) => t.name === name)?.parameters;
+  const spec = [...directTools, ...fileTools].find(
+    (t) => t.name === name,
+  )?.parameters;
   if (
     !spec ||
     !args ||
     typeof args !== "object" ||
     Array.isArray(args) ||
-    !Object.hasOwn(args, spec.required[0])
+    spec.required.some((key) => !Object.hasOwn(args, key))
   )
     throw new ToolError("Invalid tool call.");
   for (const [key, value] of Object.entries(args)) {
     if (!Object.hasOwn(spec.properties, key))
       throw new ToolError("Unexpected argument.");
     const field = spec.properties[key];
-    if (field.type === "integer") {
-      if (!Number.isSafeInteger(value) || value < 1 || value > field.maximum)
+    if (field.type === "array") {
+      if (
+        !Array.isArray(value) ||
+        !value.length ||
+        value.length > field.maxItems
+      )
+        throw new ToolError("Invalid plan.");
+      for (const item of value) check(item, 160);
+    } else if (field.type === "integer") {
+      if (
+        !Number.isSafeInteger(value) ||
+        value < field.minimum ||
+        value > field.maximum
+      )
         throw new ToolError("Invalid tool limit.");
     } else check(value, key === "query" ? 512 : 4096);
   }
   if (name === "fetch_url") publicURL(args.url);
+  if (name === "plan" && args.completed > args.items.length)
+    throw new ToolError("Invalid plan.");
   if (args.cwd && (!path.isAbsolute(args.cwd) || /^[\\/]{2}/.test(args.cwd)))
     throw new ToolError("Use an absolute local directory.");
 }
@@ -196,12 +237,16 @@ function challenged(status, html) {
     )
   );
 }
-async function page(input, signal) {
+const artifact =
+  /\.(?:exe|msi|msix|msixbundle|dmg|pkg|deb|rpm|apk|zip|7z|tar(?:\.gz|\.xz)?)$/i;
+async function page(input, signal, release) {
   const timeout = AbortSignal.timeout(8000);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let url = publicURL(input);
   for (let hop = 0; hop <= 4; hop++) {
     stop.throwIfAborted();
+    if (release && artifact.test(decodeURIComponent(url.pathname)))
+      throw new ToolError("Read the publisher page, not the installer.");
     const res = await fetch(url.href, {
       signal: stop,
       dispatcher: publicTransport,
@@ -219,6 +264,8 @@ async function page(input, signal) {
     if (
       !res.ok ||
       !res.body ||
+      (release &&
+        /^attachment\b/i.test(res.headers.get("content-disposition"))) ||
       (type && !/^(text\/(html|plain)|application\/xhtml\+xml)\b/i.test(type))
     ) {
       await res.body?.cancel();
@@ -347,7 +394,7 @@ async function web_search(args, { signal, env = process.env } = {}) {
               JSON.parse(body)[tavily ? "results" : "organic"],
               maxResults,
             )
-          : links(body, endpoint, maxResults, true);
+          : links(inactive(body), endpoint, maxResults, "search");
         if (results.length) return { query, results };
         retry = !api;
       }
@@ -361,11 +408,32 @@ async function web_search(args, { signal, env = process.env } = {}) {
   }
   return { error: "search_blocked_or_empty", results: [] };
 }
-function links(html, base, maxResults, searching = false) {
+// Consume quoted values whole. A title containing "href=..." is not a link.
+function hrefOf(attrs) {
+  for (const match of attrs.matchAll(
+    /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g,
+  )) {
+    if (match[1].toLowerCase() === "href")
+      return match[2] ?? match[3] ?? match[4];
+  }
+}
+function links(body, base, maxResults, kind) {
+  const searching = kind === "search",
+    installers = kind === "installers";
   const origin = new URL(base).origin;
+  if (installers) {
+    const root = hrefOf(/<base\b([^<>]*)>/i.exec(body)?.[1] ?? "");
+    if (root) {
+      try {
+        base = publicURL(new URL(decode(root), base)).href;
+      } catch {
+        return [];
+      }
+    }
+  }
   const results = [],
     seen = new Set();
-  for (const match of inactive(html).matchAll(
+  for (const match of body.matchAll(
     /<a\b([^<>]*)>([\s\S]{0,4096}?)<\/a\s*>/gi,
   )) {
     const attrs = match[1];
@@ -374,18 +442,20 @@ function links(html, base, maxResults, searching = false) {
       !/\bclass\s*=\s*["'][^"']*\b(?:result__a|result-link)\b/i.test(attrs)
     )
       continue;
-    const href = /(?:^|\s)href\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1];
+    const href = hrefOf(attrs);
     const title = plain(match[2]).slice(0, 300);
-    if (!href || !title) continue;
+    if (!href || (!title && !installers)) continue;
     try {
       const target = new URL(decode(href), base);
       if (
         !searching &&
-        (target.origin !== origin ||
+        ((!installers && target.origin !== origin) ||
           target.search ||
           target.hash ||
           target.href === base)
       )
+        continue;
+      if (installers && !artifact.test(decodeURIComponent(target.pathname)))
         continue;
       const url = publicURL(
         searching && /(^|\.)duckduckgo\.com$/.test(target.hostname)
@@ -394,7 +464,16 @@ function links(html, base, maxResults, searching = false) {
       ).href;
       if (seen.has(url) || url.length > 4096) continue;
       seen.add(url);
-      results.push({ title, url });
+      const entry = { title, url };
+      if (installers) {
+        if (url.length > 1024 || redact(url) !== url) continue;
+        entry.before = plain(
+          body
+            .slice(Math.max(0, match.index - 4096), match.index)
+            .replace(/^[^<>]*>/, ""),
+        ).slice(-240);
+      }
+      results.push(entry);
       if (results.length === maxResults) break;
     } catch {
       continue;
@@ -402,13 +481,18 @@ function links(html, base, maxResults, searching = false) {
   }
   return results;
 }
-async function fetch_url(args, { signal, discover = false } = {}) {
+async function fetch_url(
+  args,
+  { signal, discover = false, release = false } = {},
+) {
   validateDirect("fetch_url", args);
-  const { url, html } = await page(args.url, signal);
+  const { url, html } = await page(args.url, signal, release);
+  const body = inactive(html);
   return {
     url,
-    content: plain(inactive(html)).slice(0, args.maxChars ?? 6000),
-    ...(discover ? { links: links(html, url, 24) } : {}),
+    content: plain(body).slice(0, args.maxChars ?? 6000),
+    ...(discover ? { links: links(body, url, 24) } : {}),
+    ...(release ? { installers: links(body, url, 32, "installers") } : {}),
   };
 }
 function terminalEnv() {
@@ -432,64 +516,146 @@ function terminalEnv() {
   }
   return env;
 }
-function output(s) {
+function redact(s) {
   return String(s ?? "")
     .replace(/\x1b\[[0-9;]*m/g, "")
     .replace(
-      /(bearer\s+|(?:password|secret|token|api[_-]?key)\s*[:=]\s*)\S+|\b(?:sk-|AIza)[\w-]{12,}/gi,
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
       "[redacted]",
     )
-    .slice(0, 6000);
+    .replace(
+      /(?:password|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)/gi,
+      "[redacted]",
+    )
+    .replace(
+      /bearer\s+\S+|\b(?:sk-|AIza|ghp_|github_pat_|tvly-)[\w-]{12,}/gi,
+      "[redacted]",
+    );
 }
-async function run_terminal(args, { approve, signal } = {}) {
+function output(text) {
+  if (text.length <= 6000) return text;
+  const omitted = Buffer.byteLength(text.slice(1950, -4000));
+  return (
+    text.slice(0, 1950) +
+    "\n… " +
+    omitted +
+    " bytes omitted …\n" +
+    text.slice(-4000)
+  );
+}
+async function run_terminal(
+  args,
+  { approve, signal, session, log, automatic } = {},
+) {
   validateDirect("run_terminal", args);
-  const { command, cwd = os.homedir(), timeoutMs = 180000 } = args;
+  const {
+    command,
+    cwd = session?.cwd ?? automatic?.root ?? os.homedir(),
+    timeoutMs = 180000,
+  } = args;
   signal?.throwIfAborted();
   if (typeof approve !== "function")
     throw new ToolError("Approval unavailable.");
-  const directory = await fs.realpath(cwd);
+  const directory = await fs.realpath(cwd).catch(() => null);
+  if (!directory)
+    throw new ToolError(
+      "Invalid working directory. Choose an existing local directory.",
+    );
   check(directory, 4096);
   if (/^[\\/]{2}/.test(directory) || !(await fs.stat(directory)).isDirectory())
     throw new ToolError("Invalid directory.");
   signal?.throwIfAborted();
-  const accepted = await approve({
-    kind: "run",
-    hand: true,
-    step: { action: "run_terminal", effect: "run" },
-    words: directory + "\n" + command,
-    signal: signal ?? new AbortController().signal,
-  });
-  if (accepted !== true) throw Error("Action cancelled");
+  const recipe = await automatic?.(command, directory);
+  signal?.throwIfAborted();
+  if (!recipe) {
+    const accepted = await approve({
+      kind: "run",
+      hand: true,
+      step: {
+        action: "run_terminal",
+        effect: "run",
+        logged: !!log,
+        persistent: !!session,
+      },
+      words: directory + "\n" + command,
+      signal: signal ?? new AbortController().signal,
+    });
+    if (accepted === false) throw new Declined("Action cancelled");
+    if (accepted !== true) throw new ToolError("Approval unavailable.");
+  }
   if ((await fs.realpath(cwd)) !== directory)
     throw new ToolError("Directory changed.");
   signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const child = cp.exec(
-      command,
-      {
-        cwd: directory,
-        windowsHide: true,
-        timeout: timeoutMs,
-        signal,
-        env: terminalEnv(),
-        maxBuffer: 1024 * 1024,
-        ...(process.platform === "win32"
-          ? { shell: path.join(process.env.SystemRoot, "System32", "cmd.exe") }
-          : {}),
-      },
-      (err, stdout, stderr) => {
-        if (signal?.aborted) return reject(signal.reason);
-        resolve({
-          stdout: output(stdout),
-          stderr: output(stderr) || (err ? "Command failed or timed out." : ""),
-          exitCode: err ? (Number.isInteger(err.code) ? err.code : -1) : 0,
+  const options = {
+    cwd: directory,
+    windowsHide: true,
+    timeout: timeoutMs,
+    signal,
+    env: terminalEnv(),
+    maxBuffer: 8 * 1024 * 1024,
+  };
+  const result = recipe
+    ? await recipe(options)
+    : session
+      ? await session.run(command, options)
+      : await new Promise((resolve, reject) => {
+          const child = cp.exec(
+            command,
+            {
+              ...options,
+              ...(process.platform === "win32"
+                ? {
+                    shell: path.join(
+                      process.env.SystemRoot,
+                      "System32",
+                      "cmd.exe",
+                    ),
+                  }
+                : {}),
+            },
+            (err, stdout, stderr) => {
+              if (signal?.aborted) return reject(signal.reason);
+              resolve({
+                stdout,
+                stderr: stderr || (err ? "Command failed or timed out." : ""),
+                exitCode: err
+                  ? Number.isInteger(err.code)
+                    ? err.code
+                    : -1
+                  : 0,
+              });
+            },
+          );
+          child?.stdin?.end();
         });
-      },
-    );
-    child?.stdin?.end();
-  });
+  signal?.throwIfAborted();
+  const stdout = redact(result.stdout),
+    stderr = redact(result.stderr);
+  const response = {
+    ...result,
+    stdout: output(stdout),
+    stderr: output(stderr),
+  };
+  if (log) {
+    try {
+      response.logPath = await log({
+        command: redact(command),
+        directory: redact(directory),
+        exitCode: result.exitCode,
+        stdout,
+        stderr,
+      });
+    } catch {
+      response.logError = "Log unavailable. Do not repeat the command.";
+    }
+  }
+  return response;
 }
 module.exports = {
+  Declined,
+  fileTools,
+  ToolError,
+  redact,
   web_search,
   fetch_url,
   run_terminal,

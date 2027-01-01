@@ -51,18 +51,23 @@ function google(key, model, preferences, tool = baseTool, extra = []) {
       "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
       encodeURIComponent(key),
     rate: 16000,
-    setup: (handle) => ({
+    setup: (handle, { textOnly = false, thinkingBudget } = {}) => ({
       setup: {
         model: "models/" + model,
         generationConfig: {
-          responseModalities: ["AUDIO"],
+          responseModalities: [textOnly ? "TEXT" : "AUDIO"],
+          ...(Number.isInteger(thinkingBudget) &&
+          thinkingBudget > 0 &&
+          thinkingBudget <= 24576
+            ? { thinkingConfig: { thinkingBudget } }
+            : {}),
           // Otherwise a video frame counts for only 70 tokens, which is enough
           // to follow what happens but too blurry to hit a small button.
           mediaResolution: "MEDIA_RESOLUTION_HIGH",
         },
         systemInstruction: { parts: [{ text: prompt(preferences) }] },
         inputAudioTranscription: {},
-        outputAudioTranscription: {},
+        ...(!textOnly && { outputAudioTranscription: {} }),
         realtimeInputConfig: {
           automaticActivityDetection: { silenceDurationMs: 260 },
         },
@@ -150,11 +155,11 @@ function router(key, model, preferences, tool = baseTool, extra = []) {
       encodeURIComponent(model),
     headers: { Authorization: "Bearer " + key, "X-Title": "Opensky" },
     rate: 24000,
-    setup: () => ({
+    setup: (_handle, { textOnly = false } = {}) => ({
       type: "session.update",
       session: {
         type: "realtime",
-        output_modalities: ["audio"],
+        output_modalities: [textOnly ? "text" : "audio"],
         instructions: prompt(preferences),
         tools: [tool, ...extra],
         audio: {

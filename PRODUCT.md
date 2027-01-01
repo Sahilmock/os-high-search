@@ -126,6 +126,10 @@ flowchart TD
 
 Recognized typed research and developer requests start without a picture. If search fails or returns no links, Gemini is instructed to use the visible browser unless you restricted browsing. Desktop control needs a fresh view before any input. For multi-site requests Opensky can remind Gemini once to continue after an empty search. Browser activity can share screenshots with your AI provider.
 
+**Checking a result.** For up to five minutes Gemini Live can carry the last public research goal across a reconnect to the same provider and model. A recognized English correction such as “Check the second result” keeps the original constraints. In read-only research, terminal commands, terminal plans and project file calls are skipped before approval. Opensky can ask Gemini to try the web tools again. Explicit local tasks start separately.
+
+**Windows installer links.** For recognized English release lookups, Opensky asks for publisher pages. For Windows installer comparisons it tracks each product separately, checks the release channel, version and requested architecture, and shows the actual link and source page. A follow-up naming one product keeps the other findings. Missing or conflicting evidence gets up to two reminders within the usual tool limit, then an unverified label. Opensky does not test downloads. Sites that generate links with scripts, use temporary addresses or publish under a different name can leave gaps. A matching site name cannot prove publisher identity.
+
 “Search multiple websites” asks for at least two sites. “Search four websites” asks for four. Opensky counts distinct hostnames in full links in the answer or a block of text typed for a requested file. It treats www and the bare hostname as one site. For direct reads only sites that returned text count. If a spoken reply clearly names a domain, Opensky can append the exact link when it read one page there and the URL has no query string. These counts can’t verify the article’s relevance or the accuracy of the answer.
 
 If Gemini only says it cannot browse before trying a tool on a typed request, Opensky can clarify the available tool once. If a result has too few cited sites, it can ask once for the missing coverage. A second shortfall shows a pause with the partial answer. Permission refusals do not trigger that follow-up. Research and saving still depend on what the AI can access and verify within the normal step limit.
@@ -138,7 +142,17 @@ Opensky counts calls locally. If Gemini says it reached the limit early during a
 
 For a test form, identify the test site and supply only dummy values. Leave real sign-ins to the person.
 
-**Developer commands.** Gemini Live can propose a non-interactive command. Check the folder and the entire command before choosing Allow. Even with routine questions off, every command needs a click or keyboard approval. Voice can’t approve. The command runs with your account’s permissions. The AI provider receives output, so avoid anything that could reveal secrets. Each command has up to three minutes after approval. Stop can’t undo changes already made. One window only and workflow lessons exclude these direct tools.
+**Developer commands.** Gemini Live can plan a task and run non-interactive commands. Each request has one shell. PowerShell on Windows, zsh on macOS and bash on Linux retain the working folder and environment between commands. An explicit change of starting folder starts a new shell. Commands default to three minutes and can request up to ten. Stop, timeout, an 8 MiB output limit or a new request closes the shell. This can’t undo changes or guarantee that child programs stop.
+
+Check the folder and entire command before choosing Allow. By default each command requires manual review even if routine prompts are off. Voice can’t approve. The AI provider receives output. The reply keeps both ends of long output and includes the local log path. Avoid commands that could reveal secrets. One window only and workflow lessons exclude these tools.
+
+A checklist of up to 40 items stays with the request. The AI receives the task, checklist and most recent command result on follow-ups. It can make 80 terminal, file and plan calls combined, separate from the existing 20 desktop and web calls. A third consecutive identical command in the same directory pauses the task. A different command allows a later check. Terminal progress text gets up to two reminders. Normal completion requires a successful result, a completed checklist if present and a final DONE line. A question or a blocker can return control earlier. The checklist reflects the model’s assessment.
+
+**Optional Jarvis mode.** This local build uses startup environment variables. No settings are changed by default. Set `OPENSKY_JARVIS_ROOT` to one trusted, canonical absolute project directory to permit a short list of direct operations without a dialog. See [permissions and logging](SECURITY.md#while-gemini-live-is-listening) before enabling this. Clear the variable and restart to disable it.
+
+Set `OPENSKY_AUTO_TERMINAL=1` before startup to automatically approve terminal commands outside the destructive-command denylist. Matching commands still open a manual review. The app prints each decision and a redacted command to the console. This mode grants broad shell access. Set the variable to `0` and restart to restore individual shell reviews.
+
+For supported models, `OPENSKY_LIVE_TEXT=1` requests text output for new typed Gemini Live sessions. Voice sessions still use audio. `OPENSKY_LIVE_THINKING` requests a Google thinking budget of 1 to 24576 tokens. Both options are experimental and off by default. Remove them if the provider rejects the session. Larger budgets may increase latency and cost.
 
 ### The 14 actions
 

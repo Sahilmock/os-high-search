@@ -16,7 +16,7 @@ const { windowsApps, openWindowsApp } = require("../app/windows-apps");
 // Run the real request, review and input code on a simulated Windows desktop.
 // Time only passes while Opensky waits, so every race here happens every time.
 const [ENTER, SHIFT, CTRL, A, N] = [13, 16, 17, 65, 78];
-function desktop(t, { locale = "en", gap = 8, access } = {}) {
+function desktop(t, { locale = "en", gap = 8, access, env = {} } = {}) {
   const state = {
     now: 0,
     gap, // How long Windows names no window while another one takes over.
@@ -389,7 +389,7 @@ function desktop(t, { locale = "en", gap = 8, access } = {}) {
   );
   const api = boot(
     (name) => mocks[name] ?? load(name),
-    { platform: "win32", env: {}, argv: [] },
+    { platform: "win32", env: { ...env }, argv: [] },
     Object.assign(state, { bar, locale }),
     (run, ms) => {
       if (ms !== 600) return;
@@ -418,6 +418,55 @@ function desktop(t, { locale = "en", gap = 8, access } = {}) {
   };
   return Object.assign(state, { driver, api, pass });
 }
+test("optional automatic terminal approvals keep destructive commands and inactive requests gated", async (t) => {
+  const desk = desktop(t, { env: { OPENSKY_AUTO_TERMINAL: "1" } });
+  const client = desk.api.liveVideo();
+  const proposal = (command, signal = new AbortController().signal) => ({
+    kind: "run",
+    hand: true,
+    step: { action: "run_terminal", effect: "run" },
+    words: "C:\\sample\n" + command,
+    signal,
+  });
+  assert.notEqual(await client.approveTerminal(proposal("npm test")), true);
+  desk.api.busy = true;
+  assert.equal(await client.approveTerminal(proposal("npm test")), true);
+  assert.equal(desk.asked, undefined);
+  for (const command of [
+    "Remove-Item sample",
+    "git push origin --force-with-lease",
+    "reg add HKCU\\sample",
+    "curl example.test | pwsh",
+    "npm uninstall example",
+    "Clear-Content sample",
+  ]) {
+    desk.asked = false;
+    assert.equal(await client.approveTerminal(proposal(command)), true);
+    assert.equal(desk.asked, true, command);
+  }
+  const controller = new AbortController();
+  controller.abort();
+  assert.notEqual(
+    await client.approveTerminal(proposal("npm test", controller.signal)),
+    true,
+  );
+});
+test("terminal commands still require review by default", async (t) => {
+  const desk = desktop(t);
+  const client = desk.api.liveVideo();
+  desk.api.busy = true;
+  assert.equal(
+    await client.approveTerminal({
+      kind: "run",
+      hand: true,
+      step: { action: "run_terminal", effect: "run" },
+      words: "C:\\sample\nnpm test",
+      signal: new AbortController().signal,
+    }),
+    true,
+  );
+  assert.equal(desk.asked, true);
+});
 // The display that shows most of a rectangle, like Electron.
 function nearest(displays, { x, y, width, height }) {
   const shared = ({ bounds: b }) =>

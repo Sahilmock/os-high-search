@@ -126,6 +126,10 @@ function question(
     if (action === "run_terminal")
       details =
         tr("Your AI provider will receive the command output.") +
+        (step.persistent
+          ? " " + tr("Shell changes last for this request.")
+          : "") +
+        (step.logged ? " " + tr("Opensky saves a local command log.") : "") +
         "\n" +
         details;
     no = "Don’t run";

@@ -63,12 +63,25 @@ const {
   programs,
   validate,
   longPause,
+  redact,
 } = require("./commands");
+// First-cut denylist for the explicitly enabled automatic terminal mode.
+const destructive = (command) =>
+  !command.trim() ||
+  /\b(?:rmdir|rd|del|erase|rm|ri|Remove-Item|Clear-Content|Clear-Item|format|diskpart|cipher|takeown|icacls|taskkill|Stop-Process|shutdown|Restart-Computer|bcdedit|setx|Invoke-Expression|iex)\b/i.test(
+    command,
+  ) ||
+  /\b(?:reg\s+(?:delete|add|import|restore)|schtasks\s+\/(?:delete|change)|(?:winget|choco|scoop|pip|npm)\s+uninstall|git\s+(?:push.*--force|reset\s+--hard|clean\s+-\w*[fd]|branch\s+-D)|net\s+(?:user|localgroup))/i.test(
+    command,
+  ) ||
+  /\|\s*(?:sh|bash|powershell|pwsh|cmd)\b/i.test(command);
 const { saveFile } = require("./save-file");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
 const { parseTask, runTask } = require("./windows-tasks");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
+const { remember: rememberResearch } = require("./research");
+const researchMemory = {};
 const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
 const { Vercel, CustomGateway, gatewayModels } = require("./vercel");
@@ -1983,6 +1996,7 @@ function cancel({ keepWarm = true } = {}) {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  rememberResearch(researchMemory);
   if (request && message !== longPause) delete request.sources;
   const blocked = message && guard.blocked && guard.reason;
   windowOnly.clear();
@@ -3342,7 +3356,32 @@ function connect() {
         beforeNextStep = showStop();
     }, 600);
   }
+  const {
+    TerminalSession,
+    writeLog,
+    projectMode,
+    configFile,
+  } = require("./terminal-session");
+  const automatic =
+    (process.env.OPENSKY_TERMINAL_LOGS !== "0" &&
+      projectMode(
+        process.env.OPENSKY_JARVIS_ROOT,
+        process.env.OPENSKY_JARVIS_NODE,
+      )) ||
+    undefined;
   const client = new Client(key, {
+    ...(Client === Gemini ? { researchMemory } : {}),
+    createShell: (signal) =>
+      new TerminalSession(signal, {
+        login: process.env.OPENSKY_LOGIN_SHELL === "1",
+      }),
+    logCommand:
+      process.env.OPENSKY_TERMINAL_LOGS === "0" ? undefined : writeLog,
+    automatic,
+    createFileAccess: () =>
+      configFile(automatic?.root, process.env.OPENSKY_JARVIS_FILE),
+    textMode: process.env.OPENSKY_LIVE_TEXT === "1",
+    thinkingBudget: Number(process.env.OPENSKY_LIVE_THINKING),
     prepare,
     tr: trace,
     provider: mode,
@@ -3361,24 +3400,43 @@ function connect() {
       const token = epoch;
       if (
         windowOnly.active ||
+        lesson ||
         reviewing() ||
         request?.readOnly ||
         proposal.signal.aborted ||
         !busy
       )
-        return false;
+        return undefined;
+      if (process.env.OPENSKY_AUTO_TERMINAL === "1") {
+        const command = String(proposal.words ?? "")
+          .split("\n")
+          .slice(1)
+          .join("\n");
+        const ask = destructive(command);
+        console.log(
+          "[opensky:terminal]",
+          ask ? "asking:" : "auto:",
+          redact(command),
+        );
+        if (!ask) return true;
+      }
       // Approval keys belong to the question, not to a desktop takeover.
       disarm();
-      const accepted = await guard.approve(proposal);
-      if (token === epoch && busy && !proposal.signal.aborted) arm();
-      return (
-        !!accepted &&
-        token === epoch &&
-        !proposal.signal.aborted &&
-        !windowOnly.active &&
-        busy &&
-        !request?.readOnly
-      );
+      try {
+        const accepted = await guard.approve(proposal);
+        if (
+          token !== epoch ||
+          proposal.signal.aborted ||
+          windowOnly.active ||
+          lesson ||
+          !busy ||
+          request?.readOnly
+        )
+          return undefined;
+        return !!accepted;
+      } finally {
+        if (token === epoch && busy && !proposal.signal.aborted) arm();
+      }
     },
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
@@ -4237,6 +4295,8 @@ async function run(input, command) {
       : { action: "numbers", command };
   const target = !step && pointTarget(input, config.language);
   const saved = isWorkflow(input);
+  if (step || saved || target || !["gemini", "routerlive"].includes(provider()))
+    rememberResearch(researchMemory);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
   if (!saved && !step && !configured() && !target) {

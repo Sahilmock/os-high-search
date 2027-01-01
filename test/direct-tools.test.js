@@ -4,6 +4,41 @@ const cp = require("node:child_process");
 const { web_search, fetch_url, run_terminal } = require("../app/commands");
 const { question } = require("../app/controls/question");
 const blocked = { error: "search_blocked_or_empty", results: [] };
+test("release reads expose observed installer anchors without visiting them or disclosing signed URLs", async (t) => {
+  const url = "https://publisher.test/windows/";
+  const read = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        '<base href="/files/"><script><a href="bad.exe">hidden</a></script>' +
+          '<a title="not a link href=\'wrong.exe\'" href="/real">more</a>' +
+          '<a href="app-v1.2-x64.msi"><strong>64-bit</strong> Windows</a>' +
+          '<a href="//cdn.test/a.exe">Mirror</a><a href="a.exe?token=sensitive">private</a>' +
+          '<a href="https://localhost/b.exe">unsafe</a><a href="/news">News</a>',
+      ),
+  );
+  const page = await fetch_url({ url, maxChars: 10 }, { release: true });
+  assert.deepEqual(
+    page.installers.map(({ title, url }) => ({ title, url })),
+    [
+      {
+        title: "64-bit Windows",
+        url: "https://publisher.test/files/app-v1.2-x64.msi",
+      },
+      { title: "Mirror", url: "https://cdn.test/a.exe" },
+    ],
+  );
+  assert.equal(read.mock.callCount(), 1);
+});
+test("release reads stop before direct or redirected installer requests", async (t) => {
+  const read = t.mock.method(globalThis, "fetch", async () =>
+    Response.redirect("https://cdn.test/setup.EXE?os=win"),
+  );
+  for (const url of ["https://app.test/a%2Emsi", "https://app.test/download"])
+    await assert.rejects(fetch_url({ url }, { release: true }));
+  assert.equal(read.mock.callCount(), 1);
+});
 test("the DNS-checking transport sends the form and decodes escaped redirect parameters once", async (t) => {
   const { EventEmitter } = require("node:events"),
     { Readable } = require("node:stream");
@@ -267,6 +302,42 @@ test("fetch strips active content, caps text and checks redirects", async (t) =>
   await assert.rejects(fetch_url({ url: "https://one.test" }));
   assert.equal(mock.mock.callCount(), 2);
 });
+test("terminal reports unavailable review separately and logs redacted full output", async () => {
+  const args = { command: "example", cwd: process.cwd(), timeoutMs: 600000 };
+  const session = {
+    run: async (_cmd, opts) => {
+      assert.equal(opts.timeout, 600000);
+      return {
+        exitCode: 0,
+        stdout: "password=synthetic " + "a".repeat(7500),
+        stderr: "",
+      };
+    },
+  };
+  await assert.rejects(
+    run_terminal(args, { session, approve: async () => undefined }),
+    /Approval unavailable/,
+  );
+  let log;
+  const result = await run_terminal(args, {
+    session,
+    approve: async () => true,
+    log: async (entry) => {
+      log = entry;
+      return "sample.log";
+    },
+  });
+  assert.equal(result.logPath, "sample.log");
+  assert.doesNotMatch(log.stdout, /synthetic/);
+  assert.ok(log.stdout.length > 7500);
+  assert.match(result.stdout, /bytes omitted/);
+  await assert.rejects(
+    run_terminal(
+      { ...args, timeoutMs: 600001 },
+      { session, approve: async () => true },
+    ),
+  );
+});
 test("terminal needs manual review of the exact cwd and command and returns bounded output", async (t) => {
   const command = "npm test",
     cwd = process.cwd();
@@ -275,7 +346,8 @@ test("terminal needs manual review of the exact cwd and command and returns boun
     assert.equal(options.cwd, cwd);
     assert.equal(options.timeout, 180000);
     assert.equal(options.env.GEMINI_API_KEY, undefined);
-    cb({ code: 2 }, "x".repeat(8000), "failure");
+    assert.equal(options.maxBuffer, 8 * 1024 * 1024);
+    cb({ code: 2 }, "start" + "x".repeat(8000) + "last build error", "failure");
   });
   await assert.rejects(run_terminal({ command, cwd }));
   await assert.rejects(
@@ -296,7 +368,8 @@ test("terminal needs manual review of the exact cwd and command and returns boun
     },
   );
   assert.equal(result.exitCode, 2);
-  assert.equal(result.stdout.length, 6000);
+  assert.ok(result.stdout.length <= 6000);
+  assert.match(result.stdout, /^start.*bytes omitted.*last build error$/s);
   assert.equal(result.stderr, "failure");
   assert.equal(exec.mock.callCount(), 1);
 });
