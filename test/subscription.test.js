@@ -150,6 +150,8 @@ test("the person's own Codex servers and instructions stay out of Opensky", asyn
   });
   // null would bring back the ones in their settings.
   assert.equal(p.developerInstructions, "");
+  assert.deepEqual(p.dynamicTools[0].inputSchema.required, ["note", "steps"]);
+  assert.match(p.baseInstructions, /tools\.desktop\(\{ note:/);
   bot.close();
 });
 test("an older Codex starts without the setting it doesn't know", async () => {

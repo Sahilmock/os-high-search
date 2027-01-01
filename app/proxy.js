@@ -40,7 +40,7 @@ function systemProxy({
   let current = null,
     undo = null;
   // Undefined means that everything stays as it is.
-  async function find(address) {
+  async function find(address, directOnly = false) {
     let url;
     try {
       url = new URL(address);
@@ -57,6 +57,9 @@ function systemProxy({
       late,
     ]);
     clearTimeout(timer);
+    // Do not bypass a proxy or delegate DNS for address-checked public reads.
+    if (directOnly && !/^DIRECT(?:\s*;|\s*$)/i.test(String(answer).trim()))
+      throw Error("Action cancelled");
     return answer === undefined ? undefined : proxyIn(answer);
   }
   function take(next) {
@@ -68,7 +71,10 @@ function systemProxy({
   return {
     follow: async (address) => take(await find(address)),
     fetch: (request) => async (input, init) => {
-      const next = await find(input?.url ?? input);
+      const next = await find(
+        input?.url ?? input,
+        init?.dispatcher?.directOnly,
+      );
       // Nothing may come in between. Another address can go another way.
       take(next);
       return request(input, init);

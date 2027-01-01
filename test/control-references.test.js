@@ -272,6 +272,12 @@ test("only opted-in, bound clients advertise refs and cropped views reject them"
     frame: async () => frame,
   };
   const request = [choose("c000000000000-1")];
+  for (const client of [{}, enabled, { ...enabled, zoom: noop }]) {
+    const { parameters } = desktopTool(client);
+    assert.deepEqual(parameters.required, ["note", "steps"]);
+    assert.deepEqual(Object.keys(parameters.properties), ["note", "steps"]);
+    assert.equal(parameters.properties.note.type, "string");
+  }
   assert.match(JSON.stringify(desktopTool(enabled)), /click_control/);
   assert.throws(() => new View(enabled).resolve(request), /Unsupported/);
   for (const client of [

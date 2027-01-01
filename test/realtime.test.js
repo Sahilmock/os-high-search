@@ -498,6 +498,12 @@ test("Realtime restricts a control click to the opted-in screen binding", async 
     });
     ws.open();
     const schema = JSON.stringify(ws.sent[0].session.tools);
+    assert.deepEqual(ws.sent[0].session.tools[0].parameters.required, [
+      "note",
+      "steps",
+    ]);
+    assert.ok(ws.sent[0].session.instructions.startsWith(Live.genie));
+    assert.doesNotMatch(Live.instructions, /Write note/);
     assert.equal(schema.includes("click_control"), shared);
     assert.doesNotMatch(schema, /"zoom"/);
     await client.ask("Select the menu");

@@ -808,6 +808,8 @@ const korean = {
   "Send this?": "보낼까요?",
   "Don’t send": "보내지 않음",
   "Run this command?": "이 명령을 실행할까요?",
+  "Your AI provider will receive the command output.":
+    "명령 실행 결과가 AI 제공업체에 전송됩니다.",
   "Don’t run": "실행 안 함",
   "Move or rename this?": "이동하거나 이름을 바꿀까요?",
   "Record your screen for {seconds} seconds?":
@@ -1874,6 +1876,8 @@ const simplifiedChinese = {
   "Send this?": "要发送吗？",
   "Don’t send": "不发送",
   "Run this command?": "要运行此指令吗？",
+  "Your AI provider will receive the command output.":
+    "指令输出将发送给你的 AI 提供商。",
   "Don’t run": "不运行",
   "Move or rename this?": "要移动或重命名吗？",
   "Record your screen for {seconds} seconds?": "要录制屏幕 {seconds} 秒吗？",
@@ -2960,6 +2964,8 @@ const traditionalChinese = {
   "Send this?": "要傳送嗎？",
   "Don’t send": "不傳送",
   "Run this command?": "要執行此指令嗎？",
+  "Your AI provider will receive the command output.":
+    "指令輸出將傳送給你的 AI 供應商。",
   "Don’t run": "不執行",
   "Move or rename this?": "要移動或重新命名嗎？",
   "Record your screen for {seconds} seconds?": "要錄製螢幕 {seconds} 秒嗎？",

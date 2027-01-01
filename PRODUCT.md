@@ -118,7 +118,27 @@ flowchart TD
 
 **An example.** You say “Scroll down”. That’s a built-in command, so the page moves and nothing leaves your computer. Then you say “Tell Sam we’re over budget”. That isn’t built in, so your words and a picture of the screen go to your AI. It answers with steps: click the message box, type the words, press Return. Opensky checks the steps, clicks and types. Return would send the message, so it stops and shows you the exact words. You say “Allow”. It checks that you’re still in the same window, presses Return once, and looks at the screen again to see whether it worked.
 
-**A live conversation is different.** With Gemini Live or OpenAI Realtime, the AI hears you directly. Gemini Live also gets your screen about once a second while it listens. Google is asked to look at those pictures closely, because small buttons and text would be too blurry otherwise. After each step it gets the new picture in full detail. If Google sends back nothing at all, Opensky looks again and asks up to twice more. It never says “Done” because of a missing answer. The answers are shown as text. Opensky has no voice of its own, and the AI is told so. The checks, the questions and Stop are the same. If Google supplies matching written text, the finished reply can restore missing spaces between transcription fragments. This never changes a command.
+**A live conversation is different.** With Gemini Live or OpenAI Realtime, the AI hears you directly. Gemini Live also gets your screen about once a second while it listens. Google is asked to look at those pictures closely, because small buttons and text would be too blurry otherwise. After each desktop batch it gets the new picture in full detail. If Google sends back nothing at all, Opensky asks up to twice more. It never says “Done” because of a missing answer. The answers are shown as text. Opensky has no voice of its own, and the AI is told so. The checks, the questions and Stop are the same. If Google supplies matching written text, the finished reply can restore missing spaces between transcription fragments. This never changes a command.
+
+**Comparing pages with Google Gemini Live.** A link or a Back shortcut can change the address before the document appears. Opensky gives the document a little longer to draw. For recognized English requests to compare two results or research several sites, it checks the whole proposed batch and stops at a click, history shortcut or Enter to share a fresh picture. A field click followed by Select All, typing and Enter can go together. The usual target checks still apply. For typed comparisons, **Carry on** tells Gemini which kinds of navigation it already tried. It may need to ask about facts from earlier pages if the session ended.
+
+**Public web research.** Gemini Live through Google or OpenRouter can search and read public pages in parallel. Opensky chooses Tavily when `TAVILY_API_KEY` is set, then Serper when only `SERPER_API_KEY` is set. With neither key, search uses DuckDuckGo HTML and tries Lite once if no usable links appear. Verification challenges end the direct search. A configured API failure does not trigger a second search provider.
+
+Recognized typed research and developer requests start without a picture. If search fails or returns no links, Gemini is instructed to use the visible browser unless you restricted browsing. Desktop control needs a fresh view before any input. For multi-site requests Opensky can remind Gemini once to continue after an empty search. Browser activity can share screenshots with your AI provider.
+
+“Search multiple websites” asks for at least two sites. “Search four websites” asks for four. Opensky counts distinct hostnames in full links in the answer or a block of text typed for a requested file. It treats www and the bare hostname as one site. For direct reads only sites that returned text count. If a spoken reply clearly names a domain, Opensky can append the exact link when it read one page there and the URL has no query string. These counts can’t verify the article’s relevance or the accuracy of the answer.
+
+If Gemini only says it cannot browse before trying a tool on a typed request, Opensky can clarify the available tool once. If a result has too few cited sites, it can ask once for the missing coverage. A second shortfall shows a pause with the partial answer. Permission refusals do not trigger that follow-up. Research and saving still depend on what the AI can access and verify within the normal step limit.
+
+For multi-site article comparisons that request publication dates and a reply, Google Gemini Live can record a dated link and a short finding for each site in its progress note. Opensky shows these entries newest first alongside the comparison. After enough sites are recorded, it stops sending desktop input for this request and asks for the comparison. For a typed request paused at the 20-call limit, **Carry on** includes the earlier entries so Gemini can skip sites already covered. This depends on Gemini reading and recording the details correctly.
+
+Opensky counts calls locally. If Gemini says it reached the limit early during a dated article comparison, Opensky can ask once for the missing coverage. A partial report at the actual limit offers **Carry on** unless access was blocked. Once all dated links are collected, Opensky removes spoken URL descriptions in parentheses from the comparison and prints the links itself.
+
+**Progress between steps.** Cloud desktop tools ask the AI to write a short note before the steps. It summarizes what’s on screen, what’s confirmed, which details matter later and what remains. Only the steps can act. If Gemini Live requests the same input again, Opensky skips the duplicate and asks it to check the new screen. A further consecutive repeat pauses the task.
+
+For a test form, identify the test site and supply only dummy values. Leave real sign-ins to the person.
+
+**Developer commands.** Gemini Live can propose a non-interactive command. Check the folder and the entire command before choosing Allow. Even with routine questions off, every command needs a click or keyboard approval. Voice can’t approve. The command runs with your account’s permissions. The AI provider receives output, so avoid anything that could reveal secrets. Each command has up to three minutes after approval. Stop can’t undo changes already made. One window only and workflow lessons exclude these direct tools.
 
 ### The 14 actions
 
@@ -554,7 +574,7 @@ Type `open browser https://example.org/` to open a site in its own window. Type 
 
 ## Seeing the screen
 
-Your AI needs to see the screen to help with it. Opensky takes a picture of the shared screen when you ask for something and another after each batch of steps. Pictures are reduced to at most 1,440 pixels on the longest side.
+For desktop tasks Opensky shares a picture of the selected screen when you ask and after each batch of steps. The desktop app encodes JPEG at quality 75 and limits the longest edge to 1,024 pixels by default. Set `OPENSKY_MAX_EDGE` to an integer between 512 and 4096 before startup to change the limit. Invalid values use the default. Larger frames may help with small print but take longer to upload.
 
 On Windows, a shared monitor can still show an earlier video frame just after a scroll. If Gemini Live saw rapid updates while listening, the first picture for a request can wait for two more video frames or 120 ms, whichever comes first. If the screen stays still, Opensky draws the current picture when the wait ends.
 
@@ -725,7 +745,7 @@ This is how Opensky earns trust. It doesn’t ask about every click, because peo
 | --- | --- |
 | **Only when it matters** | The table above. This is what everyone starts with |
 | **Every click and keystroke** | Asks before nearly everything. Good for anything sensitive |
-| **Never** | Doesn’t ask. Opensky explains the risk first |
+| **Never** | Skips routine questions. Detected commands, numbered selections, native Windows changes and sensitive workflow steps still ask. Opensky explains the risk first |
 
 ### Rules
 

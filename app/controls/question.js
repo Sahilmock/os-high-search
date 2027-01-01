@@ -123,6 +123,11 @@ function question(
   } else if (kind === "run") {
     title = tr("Run this command?");
     details = action === "type" ? effect() : words ? visible(words) : effect();
+    if (action === "run_terminal")
+      details =
+        tr("Your AI provider will receive the command output.") +
+        "\n" +
+        details;
     no = "Don’t run";
   } else if (kind === "move") {
     title = tr("Move or rename this?");

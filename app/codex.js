@@ -344,7 +344,7 @@ function correction(steps, error, { view }) {
 // what the script passes on. Without this it looks at nothing, and asks for the
 // same screen again.
 const codeInstructions = `
-If you call desktop from code, make one call per script and always show its whole result, exactly like this: const r = await tools.desktop({ steps: [ … ] }); for (const line of String(r).split("\\n")) line.startsWith("data:image/") ? image(line) : text(line);`;
+If you call desktop from code, replace the example note and steps, make one call per script and always show its whole result, exactly like this: const r = await tools.desktop({ note: "Now: menu visible. Done: opened menu. Keep: none. Left: select item.", steps: [ … ] }); for (const line of String(r).split("\\n")) line.startsWith("data:image/") ? image(line) : text(line);`;
 
 class Subscription {
   constructor(_, callbacks, Transport = Server) {

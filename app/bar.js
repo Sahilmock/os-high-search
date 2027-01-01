@@ -806,9 +806,15 @@ async function media(kind, arg, fresh = false, windowOnly = false) {
     return blob.arrayBuffer();
   }
   const { videoWidth: w, videoHeight: h } = video;
-  if (kind === "zoom") return detailSample(frameCanvas, video, arg);
+  if (kind === "zoom")
+    return detailSample(frameCanvas, video, arg, prefs?.maxEdge);
   if (kind !== "crop")
-    return drawScreen(frameCanvas, video, { x: 0, y: 0, width: w, height: h });
+    return drawScreen(
+      frameCanvas,
+      video,
+      { x: 0, y: 0, width: w, height: h },
+      prefs?.maxEdge,
+    );
   const c = document.createElement("canvas");
   const r = arg;
   c.width = Math.max(1, Math.round((w * r.w) / 1000));

@@ -63,6 +63,9 @@ function setup(t, provider = "gemini", options = {}) {
       provider,
       model: defaults[provider],
       preferences: "test preferences",
+      // Exercise the original desktop-only path unless direct tools are requested.
+      directTools: false,
+      searchEnv: {},
       frame: async () => blue,
       arm() {},
       cancel() {
@@ -109,6 +112,14 @@ test("Google setup blocks media until handshake and typed input starts no backgr
     "NON_BLOCKING",
   );
   assert.match(config.systemInstruction.parts[0].text, /test preferences/);
+  const desktop = config.tools[0].functionDeclarations[0];
+  assert.deepEqual(desktop.parametersJsonSchema.required, ["note", "steps"]);
+  const prompt = config.systemInstruction.parts[0].text;
+  assert.match(prompt, /Done \(confirmed only\)/);
+  assert.match(prompt, /dummy test credentials/);
+  assert.match(prompt, /Never run terminal commands through the GUI/);
+  assert.match(prompt, /run_terminal/);
+  assert.match(prompt, /visible browser/);
   // It has to answer in sound, but nobody hears it (#990).
   assert.match(config.systemInstruction.parts[0].text, /only as text/);
   assert.deepEqual(config.contextWindowCompression, { slidingWindow: {} });
@@ -1128,6 +1139,32 @@ test("Gemini streams an answer to the bar before waiting for the audio turn to e
   assert.deepEqual(previews, ["500"]);
 });
 
+test("different progress notes cannot replay the same input or reach the driver", async (t) => {
+  const { bot, actions, answers } = setup(t);
+  const ws = await start(bot);
+  await bot.ask("Open a sample article");
+  const step = { action: "click", x: 140, y: 240, effect: "none" };
+  for (const id of ["one", "two"]) {
+    const args = {
+      note: "Now " + id + ". Done none. Keep sample. Left article.",
+      steps: [step],
+    };
+    ws.message({
+      toolCall: { functionCalls: [{ name: "desktop", id, args }] },
+    });
+    await flush();
+    ws.message({ serverContent: { turnComplete: true } });
+  }
+  assert.deepEqual(actions, [[step]]);
+  const feedback = results(ws)[0].response.output;
+  assert.match(feedback, /different method/);
+  assert.doesNotMatch(feedback, /Keep sample/);
+  await desktopRound(ws, "next", [
+    { action: "scroll", dy: 300, effect: "none" },
+  ]);
+  assert.equal(actions.length, 2);
+  assert.deepEqual(answers, []);
+});
 test("a fresh tool ID cannot repeat a desktop input within a turn, but the next request can", async (t) => {
   const { bot, actions, answers } = setup(t);
   const ws = await start(bot);
@@ -1763,4 +1800,736 @@ test("Gemini pauses after 20 rounds instead of calling it a failure", async (t) 
   }
   assert.equal(actions.length, 20);
   assert.deepEqual(errors, [longPause]);
+});
+
+const instruction = (ws) => ws.sent.at(-1).clientContent.turns[0].parts[1].text;
+async function desktopRound(ws, id, steps) {
+  ws.message({
+    toolCall: { functionCalls: [{ id, name: "desktop", args: { steps } }] },
+  });
+  await flush();
+  ws.message({ serverContent: { turnComplete: true } });
+  await flush();
+}
+const visit = (y) => ({ action: "click", effect: "none", x: 250, y });
+const keyStep = (text) => ({ action: "press", effect: "none", text });
+test("browser fallback gets a fresh view and accepts citations from the browser", async (t) => {
+  const { bot, answers, actions } = setup(t, "gemini", { directTools: true });
+  const ws = await start(bot);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("captcha", { status: 403 }),
+  );
+  await bot.ask("Research two public sites and compare articles");
+  await bot.receive({
+    calls: [{ name: "web_search", id: "search", args: { query: "reports" } }],
+  });
+  await bot.receive({ done: true });
+  assert.equal(results(ws)[0].response.output.error, "search_blocked_or_empty");
+  await desktopRound(ws, "first", [visit(200)]);
+  assert.equal(actions.length, 0);
+  assert.match(instruction(ws), /visible browser/);
+  await desktopRound(ws, "second", [visit(300)]);
+  assert.equal(actions.length, 1);
+  const delta = "https://one.test/a and https://two.test/b agree.";
+  await bot.receive({ delta, done: true });
+  assert.deepEqual(answers, [delta]);
+});
+test("empty search gets one publisher discovery follow-up without screenshots", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    frame: () => assert.fail(),
+  });
+  const ws = await start(bot);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (url) =>
+      new Response(
+        url.includes("duckduckgo")
+          ? "No matches"
+          : '<a href="/story">Article</a>',
+      ),
+  );
+  await bot.ask(
+    "Search three different public websites for articles about space",
+  );
+  await bot.receive({
+    calls: [{ name: "web_search", id: "start", args: { query: "space" } }],
+  });
+  await bot.receive({ done: true });
+  assert.match(results(ws)[0].response.output.guidance, /fetch_url/);
+  assert.match(results(ws)[0].response.output.guidance, /visible browser/);
+  await bot.receive({
+    delta:
+      "The search tool did not return any results. I am unable to compare articles.",
+    done: true,
+  });
+  assert.deepEqual(answers, []);
+  assert.match(
+    ws.sent.at(-1).clientContent.turns[0].parts[0].text,
+    /publisher/,
+  );
+  await bot.receive({
+    calls: [
+      { name: "fetch_url", id: "index", args: { url: "https://news.test/" } },
+    ],
+  });
+  assert.equal(
+    results(ws)[0].response.output.links[0].url,
+    "https://news.test/story",
+  );
+  await bot.receive({ done: true });
+  await bot.receive({
+    delta: "I am unable to find relevant articles.",
+    done: true,
+  });
+  assert.equal(answers.length, 1);
+});
+test("search snippets and unrelated links cannot satisfy a multi-site report, and spoken domain names recover fetched links", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    frame: () => assert.fail(),
+  });
+  const ws = await start(bot);
+  const urls = [
+    "https://one.test/news",
+    "https://two.test/news",
+    "https://three.test/story",
+  ];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (url) =>
+      new Response(
+        urls.includes(url)
+          ? "Article"
+          : urls
+              .map((url) => '<a class="result__a" href="' + url + '">Title</a>')
+              .join(""),
+      ),
+  );
+  await bot.ask(
+    "Search three different public websites for articles, compare their dates and cite each URL",
+  );
+  async function send(calls) {
+    await bot.receive({ calls });
+    await bot.receive({ done: true });
+  }
+  await send([
+    { id: "search", name: "web_search", args: { query: "reports" } },
+  ]);
+  assert.equal(results(ws)[0].response.output.results.length, 3);
+  await send(
+    urls.map((url, i) => ({ id: String(i), name: "fetch_url", args: { url } })),
+  );
+  await bot.receive({
+    delta: urls.slice(0, 2).join(" ") + " https://unread.test/",
+    done: true,
+  });
+  assert.deepEqual(answers, []);
+  assert.match(ws.sent.at(-1).clientContent.turns[0].parts[0].text, /2 of 3/);
+  await bot.receive({
+    delta: "One dot test and two dot test agree. Three dot test is newer.",
+    done: true,
+  });
+  for (const url of urls) assert.ok(answers[0].includes(url));
+  assert.doesNotMatch(answers[0], /Paused/);
+});
+test("pipelined reads overlap, respect Stop and cannot reuse the previous desktop target", async (t) => {
+  const gate = Promise.withResolvers();
+  const reads = t.mock.method(globalThis, "fetch", async (_url, init) => {
+    await gate.promise;
+    init.signal.throwIfAborted();
+    return new Response("ok");
+  });
+  const { bot, actions, errors } = setup(t, "gemini", { directTools: true });
+  const ws = await start(bot);
+  await bot.ask("Read three articles");
+  const read = (id) =>
+    bot.receive({
+      calls: [
+        { name: "fetch_url", id, args: { url: "https://" + id + ".test/" } },
+      ],
+    });
+  const first = read("one"),
+    second = read("two");
+  assert.equal(reads.mock.callCount(), 2);
+  gate.resolve();
+  await Promise.all([first, second]);
+  assert.equal(results(ws)[0].scheduling, "WHEN_IDLE");
+  ws.message({ serverContent: { turnComplete: true } });
+  await desktopRound(ws, "stale", [visit(300)]);
+  assert.deepEqual(actions, []);
+  assert.match(results(ws)[0].response.output, /fresh view/);
+  await desktopRound(ws, "fresh", [visit(400)]);
+  assert.equal(actions.length, 1);
+  const before = ws.sent.length;
+  const third = read("three");
+  bot.interrupt();
+  await third;
+  assert.equal(ws.sent.length, before);
+  assert.equal(reads.mock.calls[2].arguments[1].signal.aborted, true);
+  assert.deepEqual(errors, []);
+});
+test("a mixed or invalid tool batch has no side effects, and declining never starts a shell", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", () => assert.fail());
+  const exec = t.mock.method(require("node:child_process"), "exec", () =>
+    assert.fail(),
+  );
+  const review = t.mock.fn(async () => false);
+  const { bot, actions } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: review,
+  });
+  await start(bot);
+  await bot.ask("Research websites");
+  const search = { id: "a", name: "web_search", args: { query: "example" } };
+  const shell = {
+    id: "b",
+    name: "run_terminal",
+    args: { command: "npm test", cwd: process.cwd() },
+  };
+  for (const other of [
+    shell,
+    call,
+    { id: "c", name: "fetch_url", args: { url: "https://localhost" } },
+  ]) {
+    await assert.rejects(
+      bot.receive({ calls: [search, other] }),
+      /Invalid Gemini/,
+    );
+  }
+  assert.equal(review.mock.callCount(), 0);
+  await assert.rejects(bot.receive({ calls: [shell] }), /cancelled/);
+  assert.equal(review.mock.callCount(), 1);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(exec.mock.callCount(), 0);
+  assert.deepEqual(actions, []);
+});
+test("public research reads three sites in parallel without a frame or desktop input", async (t) => {
+  const gate = Promise.withResolvers();
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(line));
+  const read = t.mock.method(globalThis, "fetch", async (url) => {
+    await gate.promise;
+    return new Response("<p>" + new URL(url).hostname + "</p>");
+  });
+  const { bot, actions, errors, answers } = setup(t, "gemini", {
+    directTools: true,
+    frame: async () => assert.fail("unexpected screenshot"),
+  });
+  const ws = await start(bot);
+  await bot.ask(
+    "Research three public sites for articles with publication dates",
+  );
+  assert.deepEqual(
+    ws.sent[0].setup.tools[0].functionDeclarations.map((t) => t.name),
+    ["desktop", "web_search", "fetch_url", "run_terminal"],
+  );
+  assert.match(
+    ws.sent.at(-1).clientContent.turns[0].parts[0].text,
+    /fetch_url/,
+  );
+  const urls = [
+    "https://one.test/a",
+    "https://two.test/b",
+    "https://three.test/c",
+  ];
+  const calls = urls.map((url, id) => ({
+    id: String(id),
+    name: "fetch_url",
+    args: { url },
+  }));
+  ws.message({ toolCall: { functionCalls: calls } });
+  assert.equal(read.mock.callCount(), 3);
+  ws.message({ serverContent: { turnComplete: true } });
+  gate.resolve();
+  await flush();
+  assert.deepEqual(
+    results(ws).map((c) => c.response.output.url),
+    urls,
+  );
+  assert.deepEqual(actions, []);
+  assert.deepEqual(errors, []);
+  assert.match(
+    lines[0],
+    /^\[opensky:timing\] round=1 capture=0ms model=\d+ms action=\d+ms total=\d+ms$/,
+  );
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: urls.join(" ") },
+      turnComplete: true,
+    },
+  });
+  assert.deepEqual(answers, [urls.join(" ")]);
+});
+test("router waits for command review and returns JSON without desktop input", async (t) => {
+  const review = Promise.withResolvers(),
+    decision = Promise.withResolvers();
+  const execute = t.mock.method(
+    require("node:child_process"),
+    "exec",
+    (_cmd, _opts, cb) => cb(null, "ok", ""),
+  );
+  const { bot, actions } = setup(t, "routerlive", {
+    directTools: true,
+    frame: async () => assert.fail("unexpected screenshot"),
+    approveTerminal: (p) => {
+      review.resolve(p);
+      return decision.promise;
+    },
+  });
+  const ws = await start(bot);
+  await bot.ask("Run npm test in the terminal");
+  const running = bot.receive({
+    calls: [
+      {
+        id: "shell",
+        name: "run_terminal",
+        args: { command: "npm test", cwd: process.cwd() },
+      },
+    ],
+  });
+  assert.equal((await review.promise).kind, "run");
+  assert.equal(execute.mock.callCount(), 0);
+  decision.resolve(true);
+  await running;
+  assert.equal(execute.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(ws.sent.at(-2).item.output), {
+    stdout: "ok",
+    stderr: "",
+    exitCode: 0,
+  });
+  assert.deepEqual(actions, []);
+});
+test("research keeps field selection, typing and submission in the same view", async (t) => {
+  const { bot, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(comparePages);
+  await desktopRound(ws, "query", [
+    visit(200),
+    keyStep("primary+a"),
+    { action: "type", text: "examples", effect: "none" },
+    keyStep("enter"),
+    keyStep("alt+left"),
+  ]);
+  assert.equal(actions[0].length, 4);
+});
+const comparePages =
+  "Using Chrome, open the first result and note its date. Go back, open the second result and note its date. Tell me both dates and which is newer.";
+test("two results require separate views before Back and the comparison", async (t) => {
+  const pages = ["results", "first 3 April", "results", "second 1 April"];
+  const history = [];
+  const { bot, actions, answers, errors } = setup(t, "gemini", {
+    frame: async () => image + Buffer.from(pages.shift()).toString("base64"),
+  });
+  const ws = await start(bot);
+  await bot.ask(comparePages, history);
+  const back = keyStep("alt+left");
+  await desktopRound(ws, "open", [visit(100), back]);
+  assert.equal(actions[0].length, 1);
+  assert.match(results(ws)[0].response.output, /not sent/);
+  assert.equal(Buffer.from(picture(ws), "base64").toString(), "first 3 April");
+  await desktopRound(ws, "back", [back]);
+  await desktopRound(ws, "second", [visit(300)]);
+  assert.equal(Buffer.from(picture(ws), "base64").toString(), "second 1 April");
+  assert.deepEqual(history, ["click", "back", "click"]);
+  assert.match(instruction(ws), /earlier observations/);
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "3 April is newer than 1 April." },
+      turnComplete: true,
+    },
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(answers, ["3 April is newer than 1 April."]);
+  assert.equal(actions.length, 3);
+});
+const research =
+  "Research cars under Rs 24 lakh from four public websites, cite URLs and save a short report.";
+const refusal =
+  "I cannot browse multiple public websites, compare car prices, or generate external research reports for you.";
+test("public report gets a browser plan and one clarification before any input", async (t) => {
+  let screen = "Browser";
+  const { bot, actions, answers, errors } = setup(t, "gemini", {
+    frame: async () => image + Buffer.from(screen).toString("base64"),
+  });
+  const ws = await start(bot);
+  await bot.ask(research);
+  assert.match(instruction(ws), /visible browser/);
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: refusal },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.deepEqual(answers, []);
+  assert.deepEqual(actions, []);
+  assert.match(instruction(ws), /desktop/);
+  const sources = [];
+  for (let i = 1; i <= 4; i++) {
+    const url = "https://cars" + i + ".test/";
+    screen = url + " Model " + i + " Rs " + (18 + i) + " lakh";
+    await desktopRound(ws, "source" + i, [
+      keyStep("primary+l"),
+      { action: "type", text: url, effect: "none" },
+      keyStep("enter"),
+    ]);
+    sources.push(Buffer.from(picture(ws), "base64").toString());
+    assert.equal(sources.at(-1), screen);
+    assert.match(instruction(ws), /distinct sites/);
+  }
+  screen = "Blank document";
+  await desktopRound(ws, "editor", [
+    { action: "open", text: "notepad", effect: "none" },
+  ]);
+  screen = sources.join("\n");
+  await desktopRound(ws, "write", [
+    { action: "type", text: sources.join("\n"), effect: "none" },
+  ]);
+  screen = "Save As";
+  await desktopRound(ws, "save", [keyStep("primary+s")]);
+  screen = "comparison.txt saved";
+  await desktopRound(ws, "name", [
+    { action: "type", text: "comparison.txt", effect: "none" },
+    keyStep("enter"),
+  ]);
+  assert.match(instruction(ws), /verify the save/);
+  assert.equal(Buffer.from(picture(ws), "base64").toString(), screen);
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: "Saved comparison.txt" },
+      turnComplete: true,
+    },
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(answers, ["Saved comparison.txt"]);
+  assert.equal(actions[5][0].text, sources.join("\n"));
+  assert.equal(actions.length, 8);
+});
+
+test("explicit browsing restrictions never get a research clarification", async (t) => {
+  const { bot, answers } = setup(t);
+  const ws = await start(bot);
+  const text = "Do not browse. " + research;
+  await bot.ask(text);
+  assert.equal(instruction(ws), text);
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: refusal },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.deepEqual(answers, [refusal]);
+});
+test("a second capability refusal ends the request without a loop", async (t) => {
+  const { bot, answers, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(research);
+  for (let i = 0; i < 2; i++) {
+    ws.message({
+      serverContent: {
+        outputTranscription: { text: refusal },
+        turnComplete: true,
+      },
+    });
+    await flush();
+    assert.equal(answers.length, i);
+  }
+  assert.deepEqual(actions, []);
+});
+
+test("public research never retries a permission denial or a refusal after input", async (t) => {
+  for (const started of [false, true]) {
+    const { bot, actions, answers } = setup(t);
+    const ws = await start(bot);
+    await bot.ask(research);
+    if (started) await desktopRound(ws, "first", [visit(100)]);
+    const reply = started
+      ? refusal
+      : "I cannot browse multiple public websites without permission.";
+    const sent = ws.sent.length;
+    ws.message({
+      serverContent: {
+        outputTranscription: { text: reply },
+        turnComplete: true,
+      },
+    });
+    await flush();
+    assert.equal(ws.sent.length, sent);
+    assert.deepEqual(answers, [reply]);
+    assert.equal(actions.length, Number(started));
+  }
+});
+
+test("invalid trailing steps reject the entire page visit, and stale bindings stop it", async (t) => {
+  const history = [];
+  let calls = 0;
+  const { bot, errors } = setup(t, "gemini", {
+    bind: () => async () => {
+      calls++;
+      throw Error("Paused · The target changed. Ask again.");
+    },
+  });
+  const ws = await start(bot);
+  await bot.ask(comparePages, history);
+  await desktopRound(ws, "bad", [
+    visit(100),
+    { action: "unknown", effect: "none" },
+  ]);
+  assert.equal(calls, 0);
+  await desktopRound(ws, "stale", [visit(100)]);
+  assert.equal(calls, 1);
+  assert.deepEqual(errors, ["Paused · The target changed. Ask again."]);
+  assert.deepEqual(history, []);
+});
+
+test("Stop during a capability clarification cancels its new picture", async (t) => {
+  let resume;
+  const { bot, actions } = setup(t, "gemini", { frame: async () => red });
+  const ws = await start(bot);
+  await bot.ask(research);
+  bot.frame = () =>
+    new Promise((resolve) => {
+      resume = resolve;
+    });
+  const sent = ws.sent.length;
+  ws.message({
+    serverContent: {
+      outputTranscription: { text: refusal },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  bot.barge();
+  resume(blue);
+  await flush();
+  assert.equal(ws.sent.length, sent);
+  assert.deepEqual(actions, []);
+});
+
+const articles =
+  "Search multiple website for some article are report back the result.";
+async function articleAnswer(ws, text) {
+  ws.message({
+    serverContent: { outputTranscription: { text }, turnComplete: true },
+  });
+  await flush();
+}
+const datedArticles =
+  "earch three different public websites for recent articles about a lunar mission. Open and read one article from each website. Compare their key findings, include each article’s publication date and URL, and summarize what they agree on. Tell me which article is most recent.";
+async function recordArticle(ws, id, note) {
+  ws.message({
+    toolCall: {
+      functionCalls: [
+        { id, name: "desktop", args: { note, steps: [keyStep("alt+left")] } },
+      ],
+    },
+  });
+  await flush();
+  ws.message({ serverContent: { turnComplete: true } });
+  await flush();
+}
+test("two round-limit pauses keep dated article findings and prevent replay during final synthesis", async (t) => {
+  const sources = new Map();
+  for (const site of ["first", "second"]) {
+    const { bot, errors, actions } = setup(t);
+    const ws = await start(bot);
+    await bot.ask(datedArticles, [], sources);
+    assert.match(instruction(ws), /3 distinct sites/);
+    if (site === "second") assert.match(instruction(ws), /first.test/);
+    await desktopRound(ws, "open", [visit(10)]);
+    await recordArticle(
+      ws,
+      site,
+      "Now article. Keep: https://" +
+        site +
+        ".test/story | 2026-04-11 | A lunar flyby.\nLeft: others.",
+    );
+    for (let i = 2; i <= 20; i++)
+      await desktopRound(ws, "view" + i, [visit(50 + i)]);
+    assert.deepEqual(errors, [longPause]);
+    assert.equal(actions.length, 20);
+  }
+  const { bot, answers, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(datedArticles, [], sources);
+  assert.match(instruction(ws), /first.test/);
+  assert.match(instruction(ws), /second.test/);
+  await desktopRound(ws, "open", [visit(50)]);
+  await recordArticle(
+    ws,
+    "third",
+    "Keep: https://third.test/news | 2026-04-15 | Crew returned after the flyby.",
+  );
+  assert.equal(actions.length, 1);
+  assert.match(instruction(ws), /most recent/);
+  await articleAnswer(
+    ws,
+    "Site 1 https://first.test/story https://first.test/story. A lunar flyby.",
+  );
+  assert.equal(answers.length, 0);
+  assert.match(instruction(ws), /without more browsing/);
+  await articleAnswer(
+    ws,
+    "All agree on the flyby. The crew update is most recent.",
+  );
+  for (const site of ["first", "second", "third"])
+    assert.ok(answers[0].includes(site + ".test/"));
+  assert.match(answers[0], /2026-04-15/);
+  assert.match(answers[0], /All agree/);
+  assert.doesNotMatch(answers[0], /^Paused/);
+  assert.equal(actions.length, 1);
+});
+test("an early call-limit claim resumes only missing articles, and spoken links stay out of the comparison", async (t) => {
+  const { bot, answers, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(datedArticles);
+  for (const i of [1, 2]) {
+    await desktopRound(ws, "open" + i, [visit(i * 120)]);
+    await recordArticle(
+      ws,
+      "back" + i,
+      "Keep: https://site" + i + ".test/news | 2026-04-11 | A lunar test.",
+    );
+  }
+  await articleAnswer(
+    ws,
+    "I've reached the call limit, so I can't open a third site.",
+  );
+  assert.deepEqual(answers, []);
+  assert.match(instruction(ws), /2 of 3/);
+  assert.equal(actions.length, 4);
+  await desktopRound(ws, "third", [visit(380)]);
+  await recordArticle(
+    ws,
+    "last",
+    "Keep: https://third.test/news | 2026-04-13 | The test concluded.",
+  );
+  await articleAnswer(
+    ws,
+    "First (URL: site one dot test slash news), then another. All agree. The third is most recent.",
+  );
+  assert.doesNotMatch(answers[0], /dot test/);
+  assert.match(answers[0], /All agree/);
+  assert.equal(answers[0].match(/https:/g).length, 3);
+});
+test("a call-limit claim never overrides a permission refusal", async (t) => {
+  const { bot, answers } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(datedArticles);
+  await desktopRound(ws, "one", [visit(45)]);
+  const reply =
+    "I've reached the call limit, so I can't open a third site. Permission denied.";
+  const sent = ws.sent.length;
+  await articleAnswer(ws, reply);
+  assert.deepEqual(answers, [reply]);
+  assert.equal(ws.sent.length, sent);
+});
+test("a partial article answer at the real cap offers Carry on instead of finishing", async (t) => {
+  const { bot, answers, errors } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(datedArticles);
+  await desktopRound(ws, "open", [visit(10)]);
+  await recordArticle(
+    ws,
+    "back",
+    "Keep: https://one.test/news | 2026-04-11 | A lunar test.",
+  );
+  for (let i = 2; i < 20; i++)
+    await desktopRound(ws, "view" + i, [visit(50 + i)]);
+  await articleAnswer(
+    ws,
+    "I've reached the call limit, so I can't open another site.",
+  );
+  assert.deepEqual(answers, []);
+  assert.deepEqual(errors, [longPause]);
+});
+test("a dated report rejects private link components and impossible dates, and counts www once", async (t) => {
+  const { bot } = setup(t);
+  const ws = await start(bot);
+  const sources = new Map();
+  await bot.ask(datedArticles, [], sources);
+  await desktopRound(ws, "open", [visit(55)]);
+  const notes = [
+    "https://a.test/news?x=hidden | 2026-04-03",
+    "https://person@b.test/news | 2026-04-05",
+    "https://c.test/news | 2026-02-30",
+    "https://a.test/story | 2026-04-01",
+    "https://www.a.test/story | 2026-04-02",
+  ];
+  for (const [i, value] of notes.entries()) {
+    await recordArticle(
+      ws,
+      "record" + i,
+      "Keep: " + value + " | One test fact.",
+    );
+    await desktopRound(ws, "next" + i, [visit(100 + i)]);
+  }
+  assert.deepEqual([...sources.keys()], ["a.test"]);
+  assert.doesNotMatch(instruction(ws), /hidden|person@|2026-02-30/);
+});
+test("a missing initial S still routes an explicit site count, even without compare or read", async (t) => {
+  const { bot } = setup(t);
+  const ws = await start(bot);
+  await bot.ask("earch three different public websites for recent articles");
+  assert.match(instruction(ws), /3 distinct sites/);
+});
+test("multiple website needs two different hosts before reporting back", async (t) => {
+  const { bot, answers, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(articles);
+  assert.match(instruction(ws), /at least 2 distinct sites/);
+  await desktopRound(ws, "first", [visit(120)]);
+  await articleAnswer(
+    ws,
+    "One story https://news.test/a and https://WWW.news.test/b.",
+  );
+  assert.deepEqual(answers, []);
+  assert.match(instruction(ws), /1 of 2/);
+  assert.equal(actions.length, 1);
+  await desktopRound(ws, "other", [visit(340)]);
+  const complete = "A https://news.test/a and B https://other.test/b";
+  await articleAnswer(ws, complete);
+  assert.deepEqual(answers, [complete]);
+  assert.equal(actions.length, 2);
+});
+test("an explicit site count survives a tool turn and an incomplete retry pauses", async (t) => {
+  const { bot, answers, actions } = setup(t);
+  const ws = await start(bot);
+  await bot.ask(
+    "Find articles across three different websites and summarize them.",
+  );
+  await desktopRound(ws, "first", [visit(200)]);
+  assert.match(instruction(ws), /at least 3 distinct sites/);
+  const partial = "Coverage https://news.test/a and https://other.test/b";
+  await articleAnswer(ws, partial);
+  assert.deepEqual(answers, []);
+  assert.match(instruction(ws), /2 of 3/);
+  await articleAnswer(ws, partial);
+  assert.match(answers[0], /^Paused/);
+  assert.ok(answers[0].includes(partial));
+  assert.equal(actions.length, 1);
+});
+test("one requested website and blocked research never prompt extra browsing", async (t) => {
+  for (const [request, reply] of [
+    [
+      "Search one website for multiple articles and report back.",
+      "https://news.test/a",
+    ],
+    [articles, "Permission denied. https://news.test/a"],
+  ]) {
+    const { bot, answers } = setup(t);
+    const ws = await start(bot);
+    await bot.ask(request);
+    await desktopRound(ws, "open", [visit(100)]);
+    const sent = ws.sent.length;
+    await articleAnswer(ws, reply);
+    assert.equal(ws.sent.length, sent);
+    assert.deepEqual(answers, [reply]);
+  }
 });

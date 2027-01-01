@@ -228,6 +228,26 @@ test("a desktop call written as text gets a local hint and never acts", async ()
   }
 });
 
+test("a text-only tool plan with a progress note stays inert and keeps the note out of the reply and history", async () => {
+  const content = JSON.stringify({
+    note: "Keep sample value",
+    ...JSON.parse(steps),
+  });
+  const answers = [];
+  const client = makeClient(
+    async () => Response.json({ choices: [{ message: { content } }] }),
+    [],
+  );
+  client.act = assert.fail;
+  client.done = (answer) => answers.push(answer);
+  await client.ask("Click the sample");
+  assert.equal(answers.length, 1);
+  assert.match(answers[0], /native tool calls/);
+  assert.doesNotMatch(
+    JSON.stringify([answers, client.history]),
+    /Keep sample value/,
+  );
+});
 test("only a standalone desktop plan on a tool-enabled turn gets the hint", async () => {
   const errors = [],
     answers = [];

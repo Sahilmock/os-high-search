@@ -2,7 +2,14 @@ const { validRegion } = require("../zoom");
 const { detailRect } = require("../screen-sample");
 const changed = "Paused · The target changed. Ask again.";
 
-function jpeg(img, quality = 78, edge = 1440) {
+const configuredEdge = Number(process.env.OPENSKY_MAX_EDGE);
+const maxEdge =
+  Number.isInteger(configuredEdge) &&
+  configuredEdge >= 512 &&
+  configuredEdge <= 4096
+    ? configuredEdge
+    : 1024;
+function jpeg(img, quality = 75, edge = maxEdge) {
   const { width, height } = img.getSize();
   if (Math.max(width, height) > edge)
     img = img.resize(width >= height ? { width: edge } : { height: edge });
@@ -12,7 +19,7 @@ function jpeg(img, quality = 78, edge = 1440) {
 function compositorDetail(img, box) {
   const { width, height } = img.getSize();
   const { rect, region } = detailRect(width, height, box);
-  return { frame: jpeg(img), image: jpeg(img.crop(rect), 92), region };
+  return { frame: jpeg(img), image: jpeg(img.crop(rect)), region };
 }
 
 function displayKey({ id, scaleFactor, rotation, bounds }) {
@@ -68,4 +75,4 @@ function bindScreen(
   bound.zoom = (box) => read([], box);
   return bound;
 }
-module.exports = { bindScreen, jpeg, compositorDetail };
+module.exports = { bindScreen, jpeg, compositorDetail, maxEdge };

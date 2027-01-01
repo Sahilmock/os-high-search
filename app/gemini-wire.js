@@ -1,12 +1,12 @@
 // Gemini Live uses two different WebSocket protocols. Keep the Google key on
 // Google's endpoint and the OpenRouter bearer token on OpenRouter's endpoint.
 const { tool: baseTool } = require("./commands");
-const { instructions } = require("./realtime");
+const { genie } = require("./realtime");
 
 function prompt(preferences) {
   return (
-    instructions +
-    "\nYou receive a live desktop view. Wait for a spoken or typed request. Never act on a screen change alone. Call desktop immediately without narration. Wait for its result and the new screen before the next batch. For a single action, call the tool once. Do not repeat a scroll, keypress, click or label while the interface is updating. After success reply with one short sentence. Opensky shows your replies only as text. It has no voice and plays no sound, so say that if the user can't hear you.\nUser preferences: " +
+    genie +
+    "\nWait for a spoken or typed request. Never act on a screen change alone. Call tools without narration. Wait for the desktop result and new screen before the next desktop batch. For a single action, call the tool once. Do not repeat a scroll, keypress, click or label while the interface is updating. Answer briefly with all requested findings and citations. Opensky shows your replies only as text. It has no voice and plays no sound, so say that if the user can't hear you.\nUser preferences: " +
     (preferences || "")
   );
 }
@@ -29,7 +29,7 @@ const failure = (error) => ({
   ),
 });
 
-function google(key, model, preferences, tool = baseTool) {
+function google(key, model, preferences, tool = baseTool, extra = []) {
   // Realtime audio/video streams can be reordered. For a typed command and
   // after a step, deliver the exact screen and the words together as an
   // ordered user turn.
@@ -38,7 +38,9 @@ function google(key, model, preferences, tool = baseTool) {
       turns: [
         {
           role: "user",
-          parts: [{ inlineData: { mimeType: "image/jpeg", data } }, { text }],
+          parts: data
+            ? [{ inlineData: { mimeType: "image/jpeg", data } }, { text }]
+            : [{ text }],
         },
       ],
       turnComplete: true,
@@ -68,14 +70,12 @@ function google(key, model, preferences, tool = baseTool) {
         sessionResumption: handle ? { handle } : {},
         tools: [
           {
-            functionDeclarations: [
-              {
-                name: tool.name,
-                description: tool.description,
-                parametersJsonSchema: tool.parameters,
-                behavior: "NON_BLOCKING",
-              },
-            ],
+            functionDeclarations: [tool, ...extra].map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              parametersJsonSchema: tool.parameters,
+              behavior: "NON_BLOCKING",
+            })),
           },
         ],
       },
@@ -87,13 +87,23 @@ function google(key, model, preferences, tool = baseTool) {
       realtimeInput: { video: { mimeType: "image/jpeg", data } },
     }),
     text: (text, data) => [turn(text, data)],
+    directResults: (calls, pending) => [
+      {
+        toolResponse: {
+          functionResponses: calls.map((call) => ({
+            ...call,
+            scheduling: pending ? "SILENT" : "WHEN_IDLE",
+          })),
+        },
+      },
+    ],
     // Google shrinks a picture inside of a result to a thumbnail, without
     // saying so. The next click then misses by far. So the results wait
     // silently for the picture, which arrives in full as its own turn.
-    results: (calls, data, finished = false) => {
+    results: (calls, data, finished = false, followUp = nextStep) => {
       for (const call of calls) call.scheduling = "SILENT";
       const results = { toolResponse: { functionResponses: calls } };
-      return finished ? [results] : [results, turn(nextStep, data)];
+      return finished ? [results] : [results, turn(followUp, data)];
     },
     read(e) {
       const content = e.serverContent;
@@ -129,7 +139,7 @@ function google(key, model, preferences, tool = baseTool) {
   };
 }
 
-function router(key, model, preferences, tool = baseTool) {
+function router(key, model, preferences, tool = baseTool, extra = []) {
   const item = (item) => ({ type: "conversation.item.create", item });
   const message = (part) =>
     item({ type: "message", role: "user", content: [part] });
@@ -146,7 +156,7 @@ function router(key, model, preferences, tool = baseTool) {
         type: "realtime",
         output_modalities: ["audio"],
         instructions: prompt(preferences),
-        tools: [tool],
+        tools: [tool, ...extra],
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
@@ -167,7 +177,10 @@ function router(key, model, preferences, tool = baseTool) {
         item({
           type: "function_call_output",
           call_id: c.id,
-          output: c.response.output,
+          output:
+            typeof c.response.output === "string"
+              ? c.response.output
+              : JSON.stringify(c.response.output),
         }),
       ),
       ...(finished ? [] : [respond]),

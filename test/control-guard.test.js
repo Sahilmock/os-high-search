@@ -458,6 +458,25 @@ test("action approval levels ask for the selected subset of actions", async () =
     assert(events.includes("ask"));
   }
 });
+test("submitting a prepared terminal command still needs a hand with prompts reduced", async () => {
+  for (const effect of ["none", "run"]) {
+    const { guard, events } = setup({
+      reviewMode: () => "never",
+      allow: (proposal) => {
+        assert.equal(proposal.kind, "run");
+        assert.equal(proposal.hand, true);
+        return false;
+      },
+    });
+    guard.front = () => ({ id: "WindowsTerminal.exe" });
+    await guard.observe("before");
+    await assert.rejects(
+      guard.before({ action: "press", text: "enter", effect }, noop),
+      /cancelled/,
+    );
+    assert.deepEqual(events, ["ask"]);
+  }
+});
 test("reducing model prompts never waives sensitive workflow approvals", async () => {
   for (const step of [
     click,
@@ -1224,5 +1243,29 @@ test("open aliases resolve to listed programs and still run without review", () 
   for (const text of ["Safari", "Google Chrome", "Finder", "System Settings"]) {
     const [step] = validate([{ action: "open", text }]);
     assert.equal(needsReview(step), false, text);
+  }
+});
+
+test("link and Back wait for the document even when the header changes first", async () => {
+  for (const step of [click, { action: "press", text: "alt+left" }]) {
+    const { guard } = setup({
+      snapshot: () => view({ ...button, role: "link" }),
+    });
+    await guard.observe("results");
+    let elapsed = 0;
+    guard.delay = async (ms) => {
+      elapsed += ms;
+    };
+    guard.read = async () =>
+      elapsed < 400 ? "new header, old document" : "new document";
+    await guard.after(step, false, {
+      arrived: true,
+      settle: true,
+      target: { control: { role: "link" } },
+    });
+    assert.equal(guard.takeFrame().frame, "new document");
+    assert.ok(elapsed <= 600);
+    guard.read = async () => "different target";
+    await assert.rejects(guard.before(click, noop), /target changed/);
   }
 });

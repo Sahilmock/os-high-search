@@ -2799,3 +2799,46 @@ test("a pause reads the same in every language", async (t) => {
     assert.doesNotMatch(notice.text, /target|Ask again/);
   }
 });
+
+test("only Carry on after a round limit preserves typed article records", async (t) => {
+  const desk = desktop(t);
+  const sizes = [];
+  t.mock.method(Gemini.prototype, "ask", async (text, history, sources) => {
+    sizes.push(sources.size);
+    sources.set("sample.test", { date: "2026-04-11" });
+  });
+  desk.api.liveVideo();
+  await desk.api.command(
+    "Search three public sites for articles and publication dates",
+  );
+  for (let i = 0; i < 2; i++) {
+    desk.api.stop(require("../app/commands").longPause);
+    await desk.api.carry();
+  }
+  desk.api.stop();
+  await desk.api.command("Search three sites for another article");
+  assert.deepEqual(sizes, [0, 1, 1, 0]);
+});
+test("typed Live comparison carries only navigation kinds into the same request", async (t) => {
+  const desk = desktop(t);
+  const asked = [];
+  t.mock.method(Gemini.prototype, "ask", async (text, history) => {
+    asked.push(text);
+    if (asked.length === 1) history.push("click", "back", "click");
+  });
+  desk.api.liveVideo();
+  await desk.api.command("Compare the first and second results");
+
+  desk.api.stop("Paused · The target changed. Ask again.");
+  await desk.api.carry();
+
+  assert.match(asked[1], /click, back, click/);
+  assert.match(asked[1], /Do not replay/);
+  desk.api.stop();
+  await desk.api.command(
+    "Research cars under Rs 24 lakh from four public websites, cite URLs and save a short report.",
+  );
+
+  assert.match(asked[2], /^Research cars/);
+  assert.deepEqual(desk.sent, []);
+});

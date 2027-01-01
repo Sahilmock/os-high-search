@@ -57,7 +57,13 @@ const {
   spokenStop,
   whisperLanguage,
 } = require("./languages");
-const { LocalCommands, folders, programs, validate } = require("./commands");
+const {
+  LocalCommands,
+  folders,
+  programs,
+  validate,
+  longPause,
+} = require("./commands");
 const { saveFile } = require("./save-file");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
 const { parseTask, runTask } = require("./windows-tasks");
@@ -932,6 +938,7 @@ function settings() {
   const connection = provider();
   return {
     version: app.getVersion(),
+    maxEdge: require("./controls/detail").maxEdge,
     packaged: app.isPackaged,
     automaticUpdates: config.automaticUpdates !== false,
     updatesItself: updates.installs(),
@@ -1976,6 +1983,7 @@ function cancel({ keepWarm = true } = {}) {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  if (request && message !== longPause) delete request.sources;
   const blocked = message && guard.blocked && guard.reason;
   windowOnly.clear();
   candidate = undefined;
@@ -2015,6 +2023,7 @@ function listeningTip() {
 const ranHere = (request) =>
   !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
+  if (request) delete request.sources;
   clearThinkingBar();
   const here =
     lesson || request === null || (!request && voice) || ranHere(request);
@@ -3211,7 +3220,16 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
       // On X11, Opensky's own keys count as use too.
       hand.at = performance.now();
     }
-    if (!localOnly) await delay(config.slow ? 250 : 55);
+    if (!localOnly) {
+      const quick =
+        a === "type" ||
+        a === "scroll" ||
+        (a === "press" &&
+          /^(?:tab|primary\+[al]|(?:left|right|up|down|home|end|backspace))$/i.test(
+            s.text,
+          ));
+      await delay(config.slow ? 250 : quick ? 30 : 55);
+    }
     await verify();
     if (
       split &&
@@ -3328,6 +3346,40 @@ function connect() {
     prepare,
     tr: trace,
     provider: mode,
+    directTools: !windowOnly.active && !lesson,
+    searchEnv: {
+      TAVILY_API_KEY: providerEnv.TAVILY_API_KEY,
+      SERPER_API_KEY: providerEnv.SERPER_API_KEY,
+    },
+    allowDirect: () =>
+      !windowOnly.active &&
+      !lesson &&
+      !request?.readOnly &&
+      !reviewing() &&
+      busy,
+    approveTerminal: async (proposal) => {
+      const token = epoch;
+      if (
+        windowOnly.active ||
+        reviewing() ||
+        request?.readOnly ||
+        proposal.signal.aborted ||
+        !busy
+      )
+        return false;
+      // Approval keys belong to the question, not to a desktop takeover.
+      disarm();
+      const accepted = await guard.approve(proposal);
+      if (token === epoch && busy && !proposal.signal.aborted) arm();
+      return (
+        !!accepted &&
+        token === epoch &&
+        !proposal.signal.aborted &&
+        !windowOnly.active &&
+        busy &&
+        !request?.readOnly
+      );
+    },
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
     ...(mode === "here"
@@ -3336,7 +3388,7 @@ function connect() {
           restart: (url) => onDevice.server.restart(url),
           pace: privatePace,
           smaller: (frame) =>
-            jpeg(nativeImage.createFromDataURL(frame), 78, 1024),
+            jpeg(nativeImage.createFromDataURL(frame), 75, 1024),
         }
       : {}),
     speed: config.speed,
@@ -4142,6 +4194,24 @@ ipcMain.on("next", (event, act, updateRequest) => {
     number !== undefined ||
     shortcuts.match(text, config.language) ||
     isWorkflow(text);
+  if (act === "retry") {
+    delete request.navigation;
+    delete request.sources;
+  }
+  if (
+    act === "carry" &&
+    !local &&
+    request.navigation?.length &&
+    config.provider === "gemini"
+  ) {
+    return run(
+      "Carry on from the current screen. Previous inputs in order (" +
+        request.navigation.join(", ") +
+        ") do not prove success. Do not replay them. Use available evidence and ask before revisiting missing results. Original request: " +
+        text,
+      number,
+    );
+  }
   return run(
     act === "retry" || local
       ? text
@@ -4260,10 +4330,17 @@ async function run(input, command) {
       }
       const client = connect();
       waiting = true;
-      const request = client.ask(input);
+      const pending =
+        client instanceof Gemini && client.direct && request
+          ? client.ask(
+              input,
+              (request.navigation ??= []),
+              (request.sources ??= new Map()),
+            )
+          : client.ask(input);
       // Realtime starts its own epoch synchronously inside ask().
       const requestEpoch = epoch;
-      await request.catch((e) => {
+      await pending.catch((e) => {
         if (requestEpoch === epoch) client.fail(e.message);
       });
     }

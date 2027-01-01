@@ -247,9 +247,9 @@ class Guard {
     this.reset();
   }
   asks(step, item, kind) {
-    // A numbered selection is chosen locally from a badge, so it always gets
-    // the preview and one-time approval promised in SECURITY.md.
-    if (item?.number != null) return true;
+    // A numbered selection needs its preview. A detected command always
+    // needs manual approval, even if the model called it harmless.
+    if (item?.number != null || kind === "run") return true;
     const mode = this.reviewMode();
     if (mode === "never") return false;
     // Ask when a mistake would pay, send, delete, move or record something.
@@ -1512,13 +1512,18 @@ class Guard {
     // With nothing left to do, the AI looks next.
     const looking =
       !more && (step.action === "press" || step.action.includes("click"));
-    // A selected tab can sit still above the previous document for several
-    // frames. Use the full bounded wait before sharing the new document.
-    const switchingTab =
+    // A tab or URL can change several frames before its document paints.
+    // Keep the same bounded wait for links and browser history shortcuts.
+    const changingDocument =
       looking &&
-      step.action === "click" &&
-      target?.control?.role === "tab" &&
-      target.control.state === false;
+      ((step.action === "click" &&
+        (target?.control?.role === "link" ||
+          (target?.control?.role === "tab" &&
+            target.control.state === false))) ||
+        (step.action === "press" &&
+          ["alt+left", "alt+right", "primary+[", "primary+]"].includes(
+            step.text,
+          )));
     const turned = () => !this.patchMatches(earlier, frame, { action: "wait" });
     // Keys can take a moment to show, such as the first shortcut after an app
     // starts. Giving up too early would drop the steps that come after them.
@@ -1613,7 +1618,7 @@ class Guard {
           quiet < 4 &&
           this.patchMatches(earlier, frame, { action: "wait" }, null, step);
         if (
-          !switchingTab &&
+          !changingDocument &&
           done &&
           quiet >= (opening || looking ? 2 : 1) &&
           !lit()

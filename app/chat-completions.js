@@ -22,8 +22,8 @@ const {
 } = require("./commands");
 const { View, desktopTool } = require("./zoom");
 
-// This check only adds a hint to the displayed answer. Some gateways leave
-// a closing tool tag and an extra brace after the JSON. Never dispatch it.
+// Some gateways return a tool plan as plain text, sometimes with an extra
+// closing brace. Omit its progress note from the answer. Never dispatch it.
 function desktopAsText(content) {
   const text = content.trim();
   if (!text.startsWith("{") && !text.startsWith("<tool_call>")) return false;
@@ -31,9 +31,11 @@ function desktopAsText(content) {
     const plan = JSON.parse(
       text.replace(/^<tool_call>/, "").replace(/}}?\s*<\/tool_call>$/, "}"),
     );
+    const noted = Object.hasOwn(plan, "note");
+    delete plan.note;
     if (Object.keys(plan).length !== 1) return false;
     validate(plan.steps);
-    return true;
+    return noted ? JSON.stringify(plan) : content;
   } catch {
     return false;
   }
@@ -288,11 +290,12 @@ class ChatCompletions {
         }
         if (answer) {
           this.unfinished = null;
-          this.remember(text, answer, message.reasoning_content);
-          if (!dialogue && desktopAsText(answer)) {
+          const plan = !dialogue && desktopAsText(answer);
+          this.remember(text, plan || answer, message.reasoning_content);
+          if (plan) {
             const hint =
               "These steps came back as text and didn’t run. Choose a model that supports native tool calls.";
-            answer += "\n\n" + (this.tr?.(hint) ?? hint);
+            answer = plan + "\n\n" + (this.tr?.(hint) ?? hint);
           }
           this.done(answer);
           return;

@@ -316,8 +316,14 @@ const tool = {
   description: `Perform 1–${maxSteps} ordered actions per call, including waits. All positions and dimensions use 0 to 1000 on each axis. For copy_region give x, y, w and h of the requested image. To copy text, use the app's Copy command. Inspect the new screen before the next batch.`,
   parameters: {
     type: "object",
-    required: ["steps"],
+    required: ["note", "steps"],
     properties: {
+      // First, so the model takes stock before it plans.
+      note: {
+        type: "string",
+        description:
+          "Under 40 words. Now, Done (confirmed only), Keep (needed values), Left. Omit credentials, keys and card numbers.",
+      },
       steps: {
         type: "array",
         minItems: 1,
@@ -484,6 +490,7 @@ function modelTool(client, zoomInstructions = "") {
     parameters: {
       ...tool.parameters,
       properties: {
+        ...tool.parameters.properties,
         steps: { ...steps, items: { ...steps.items, properties } },
       },
     },
@@ -590,6 +597,7 @@ function validateModel(steps) {
   return steps;
 }
 module.exports = {
+  ...require("./direct-tools"),
   chineseCommands,
   cleanTranscript,
   spoken,
