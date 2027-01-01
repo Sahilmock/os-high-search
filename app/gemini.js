@@ -38,6 +38,17 @@ const { ProxiedSocket } = require("./proxy");
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
 const terminalLimit = 80;
+const fileHint =
+  "Use path (and before/after for edit_file) exactly as documented.";
+const directHints = {
+  run_terminal:
+    "Resend one call using only command, cwd and timeoutMs; cwd must be an absolute local directory.",
+  plan: "Send items as an array of 1-40 short strings and completed as a count not exceeding items.length.",
+  read_file: fileHint,
+  edit_file: fileHint,
+  web_search: "Send a public query and an optional maxResults.",
+  fetch_url: "Send a public HTTPS url and an optional maxChars.",
+};
 function terminalContext(turn) {
   if (!turn.terminalRounds) return "";
   const list = turn.checklist?.items.map(
@@ -56,6 +67,7 @@ function terminalContext(turn) {
       "Progress notes only, never approval. Check against tool evidence.",
       ...(list ?? []),
       turn.lastCommand,
+      "DONE is accepted only when your last command exited 0; if your final check legitimately returns a non-zero code, run a separate verification command that succeeds before DONE.",
       "Continue unfinished work. Update plan after verification. End the final report with DONE on its own line, or say BLOCKED and explain why you need the user.",
     ]
       .filter(Boolean)
@@ -1026,23 +1038,33 @@ class Gemini {
     )
       throw Error(longPause);
     const ids = new Set();
+    const rejected = new Map();
     for (const { id, name, args } of calls) {
       if (typeof id !== "string" || !id || ids.has(id) || this.seen.has(id))
         throw Error("Invalid Gemini Live tool call.");
       ids.add(id);
       try {
         validateDirect(name, args);
-      } catch {
-        throw Error("Invalid Gemini Live tool call.");
+      } catch (error) {
+        const reason = error.message;
+        rejected.set(id, "Nothing ran: " + reason + " " + directHints[name]);
+        console.warn(
+          "[opensky:directBatch] rejected",
+          JSON.stringify({ name, args, reason }, (key, value) => {
+            if (/password|secret|token|api[_-]?key|authorization/i.test(key))
+              return "[redacted]";
+            return typeof value === "string" ? redact(value) : value;
+          }),
+        );
       }
     }
     const { signal } = turn.controller;
     if (!web) {
-      if (calls[0].name === "run_terminal") {
+      if (!rejected.size && calls[0].name === "run_terminal") {
         turn.shell ??= this.createShell?.(signal);
         const { command, cwd } = calls[0].args;
         const key = JSON.stringify([
-          command,
+          command.replace(/\r\n?/g, "\n"),
           cwd ??
             turn.shell?.cwd ??
             this.automatic?.root ??
@@ -1073,7 +1095,17 @@ class Gemini {
     const results = await Promise.all(
       calls.map(async ({ id, name, args }) => {
         let output;
-        if (web) {
+        if (rejected.has(id)) {
+          turn.verifiedExit = false;
+          turn.lastCommand = rejected.get(id);
+          output = { error: turn.lastCommand, exitCode: -1 };
+        } else if (rejected.size) {
+          // Validate the whole web batch before starting any public read.
+          output = {
+            error: "Not run. Correct the invalid call first.",
+            exitCode: -1,
+          };
+        } else if (web) {
           try {
             output =
               name === "web_search"

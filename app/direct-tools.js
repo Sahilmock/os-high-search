@@ -79,6 +79,16 @@ function check(value, max) {
     throw new ToolError("Invalid tool input.");
   return value;
 }
+function checkCommand(value, max) {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.length > max ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value.replace(/[\t\n\r]/g, ""))
+  )
+    throw new ToolError("Invalid tool input.");
+  return value;
+}
 function validateDirect(name, args) {
   const spec = [...directTools, ...fileTools].find(
     (t) => t.name === name,
@@ -110,7 +120,9 @@ function validateDirect(name, args) {
         value > field.maximum
       )
         throw new ToolError("Invalid tool limit.");
-    } else check(value, key === "query" ? 512 : 4096);
+    } else if (name === "run_terminal" && key === "command")
+      checkCommand(value, 4096);
+    else check(value, key === "query" ? 512 : 4096);
   }
   if (name === "fetch_url") publicURL(args.url);
   if (name === "plan" && args.completed > args.items.length)
@@ -505,11 +517,12 @@ async function run_terminal(
   { approve, signal, session, log, automatic } = {},
 ) {
   validateDirect("run_terminal", args);
-  const {
+  let {
     command,
     cwd = session?.cwd ?? automatic?.root ?? os.homedir(),
     timeoutMs = 180000,
   } = args;
+  command = command.replace(/\r\n?/g, "\n");
   signal?.throwIfAborted();
   if (typeof approve !== "function")
     throw new ToolError("Approval unavailable.");

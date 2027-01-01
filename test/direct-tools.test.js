@@ -1,7 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
-const { web_search, fetch_url, run_terminal } = require("../app/commands");
+const {
+  web_search,
+  fetch_url,
+  run_terminal,
+  validateDirect,
+} = require("../app/commands");
 const { question } = require("../app/controls/question");
 const blocked = { error: "search_blocked_or_empty", results: [] };
 test("the DNS-checking transport sends the form and decodes escaped redirect parameters once", async (t) => {
@@ -160,24 +165,27 @@ test("public reads stop before bypassing a configured proxy", async (t) => {
   await assert.rejects(fetch_url({ url: "https://one.test/" }), /cancelled/);
   assert.equal(transport.mock.callCount(), 1);
 });
-test("cancellation overrides even a late Allow and commands cannot hide line breaks", async (t) => {
+test("cancellation overrides a late Allow for multi-line commands and hidden separators stay blocked", async (t) => {
   const exec = t.mock.method(cp, "exec", () => assert.fail());
   const controller = new AbortController();
-  const args = { command: "npm test", cwd: process.cwd() };
+  const args = { command: "npm test\r\nother", cwd: process.cwd() };
   await assert.rejects(
     run_terminal(
-      { ...args, command: "npm test\r\nother" },
+      { ...args, command: "npm test\u2028other" },
       { approve: async () => true },
     ),
+    /Invalid tool input/,
   );
   await assert.rejects(
     run_terminal(args, {
       signal: controller.signal,
-      approve: async () => {
+      approve: async ({ words }) => {
+        assert.ok(words.endsWith("\nnpm test\nother"));
         controller.abort();
         return true;
       },
     }),
+    /abort/i,
   );
   assert.equal(exec.mock.callCount(), 0);
 });
@@ -267,6 +275,97 @@ test("fetch strips active content, caps text and checks redirects", async (t) =>
   await assert.rejects(fetch_url({ url: "https://one.test" }));
   assert.equal(mock.mock.callCount(), 2);
 });
+test("only terminal commands accept tabs and line breaks", () => {
+  const command = "Set-Content sample.txt @'\nfirst\tsecond\n'@";
+  validateDirect("run_terminal", { command });
+  for (const invalid of [
+    "",
+    " \t\r\n",
+    null,
+    "x".repeat(4097),
+    "a\0b",
+    "a\x1bb",
+    "a\u2028b",
+    "a\u2029b",
+    "a\u202eb",
+  ]) {
+    assert.throws(
+      () => validateDirect("run_terminal", { command: invalid }),
+      /Invalid tool input/,
+    );
+  }
+  for (const [name, args] of [
+    ["run_terminal", { command, cwd: process.cwd() + "\n" }],
+    ["plan", { items: ["a\tb"] }],
+    ["web_search", { query: "a\nb" }],
+    ["fetch_url", { url: "https://example.test/\r" }],
+    ["read_file", { path: "a\nb" }],
+    ["edit_file", { path: "sample.json", before: "a", after: "b\nc" }],
+  ])
+    assert.throws(() => validateDirect(name, args), /Invalid tool input/);
+});
+test("terminal normalizes line endings before recipe, review, execution and logging", async () => {
+  const commands = [];
+  const expected = "Set-Content sample.txt @'\na\tb\n'@";
+  await run_terminal(
+    { command: "Set-Content sample.txt @'\r\na\tb\r'@", cwd: process.cwd() },
+    {
+      automatic(command) {
+        commands.push(command);
+      },
+      approve({ words }) {
+        commands.push(words.slice(words.indexOf("\n") + 1));
+        return true;
+      },
+      session: {
+        run(command) {
+          commands.push(command);
+          return { exitCode: 0 };
+        },
+      },
+      log({ command }) {
+        commands.push(command);
+      },
+    },
+  );
+  assert.deepEqual(commands, Array(4).fill(expected));
+});
+test("terminal reports unavailable review separately and logs redacted full output", async () => {
+  const args = { command: "example", cwd: process.cwd(), timeoutMs: 600000 };
+  const session = {
+    run: async (_cmd, opts) => {
+      assert.equal(opts.timeout, 600000);
+      return {
+        exitCode: 0,
+        stdout: "password=synthetic " + "a".repeat(7500),
+        stderr: "",
+      };
+    },
+  };
+  await assert.rejects(
+    run_terminal(args, { session, approve: async () => undefined }),
+    /Approval unavailable/,
+  );
+  let log;
+  const result = await run_terminal(args, {
+    session,
+    approve: async () => true,
+    log: async (entry) => {
+      log = entry;
+      return "sample.log";
+    },
+  });
+  assert.equal(result.logPath, "sample.log");
+  assert.doesNotMatch(log.stdout, /synthetic/);
+  assert.ok(log.stdout.length > 7500);
+  assert.match(result.stdout, /bytes omitted/);
+  await assert.rejects(
+    run_terminal(
+      { ...args, timeoutMs: 600001 },
+      { session, approve: async () => true },
+    ),
+  );
+});
 test("terminal needs manual review of the exact cwd and command and returns bounded output", async (t) => {
   const command = "npm test",
     cwd = process.cwd();
@@ -275,7 +374,8 @@ test("terminal needs manual review of the exact cwd and command and returns boun
     assert.equal(options.cwd, cwd);
     assert.equal(options.timeout, 180000);
     assert.equal(options.env.GEMINI_API_KEY, undefined);
-    cb({ code: 2 }, "x".repeat(8000), "failure");
+    assert.equal(options.maxBuffer, 8 * 1024 * 1024);
+    cb({ code: 2 }, "start" + "x".repeat(8000) + "last build error", "failure");
   });
   await assert.rejects(run_terminal({ command, cwd }));
   await assert.rejects(
@@ -296,7 +396,8 @@ test("terminal needs manual review of the exact cwd and command and returns boun
     },
   );
   assert.equal(result.exitCode, 2);
-  assert.equal(result.stdout.length, 6000);
+  assert.ok(result.stdout.length <= 6000);
+  assert.match(result.stdout, /^start.*bytes omitted.*last build error$/s);
   assert.equal(result.stderr, "failure");
   assert.equal(exec.mock.callCount(), 1);
 });

@@ -16,7 +16,7 @@ const { windowsApps, openWindowsApp } = require("../app/windows-apps");
 // Run the real request, review and input code on a simulated Windows desktop.
 // Time only passes while Opensky waits, so every race here happens every time.
 const [ENTER, SHIFT, CTRL, A, N] = [13, 16, 17, 65, 78];
-function desktop(t, { locale = "en", gap = 8, access } = {}) {
+function desktop(t, { locale = "en", gap = 8, access, env = {} } = {}) {
   const state = {
     now: 0,
     gap, // How long Windows names no window while another one takes over.
@@ -389,7 +389,7 @@ function desktop(t, { locale = "en", gap = 8, access } = {}) {
   );
   const api = boot(
     (name) => mocks[name] ?? load(name),
-    { platform: "win32", env: {}, argv: [] },
+    { platform: "win32", env: { ...env }, argv: [] },
     Object.assign(state, { bar, locale }),
     (run, ms) => {
       if (ms !== 600) return;
@@ -418,6 +418,131 @@ function desktop(t, { locale = "en", gap = 8, access } = {}) {
   };
   return Object.assign(state, { driver, api, pass });
 }
+const automaticCommands = [
+  "npm test",
+  "Get-Date",
+  "git status",
+  "npm install --ignore-scripts --no-audit --no-fund",
+  "pip install requests",
+  "winget install Python.Python.3.12",
+  "choco install example",
+  "scoop install example",
+  "Set-Content C:\\sample\\notes.txt @'\nfirst line\nsecond line\n'@",
+  "Get-Content C:\\Windows\\System32\\drivers\\etc\\hosts",
+  "pwsh -Version\nnode -e '1'",
+];
+const reviewedCommands = [
+  "Remove-Item sample",
+  "git push origin --force-with-lease",
+  "reg add HKCU\\sample",
+  "curl example.test | pwsh",
+  "npm uninstall example",
+  "Clear-Content sample",
+  "powershell.exe -EncodedCommand example",
+  "pwsh -enc example",
+  "powershell -ec example",
+  "pwsh -NoProfile -e example",
+  "powershell.exe -e example",
+  "[Convert]::FromBase64String('example')",
+  "[ScriptBlock]::Create('sample')",
+  "Get-Date\nStop-Service example",
+  "Start-Service example",
+  "Restart-Service example",
+  "Set-Service example",
+  "Suspend-Service example",
+  "Resume-Service example",
+  "Pause-Service example",
+  "sc.exe stop example",
+  "sc.exe config example",
+  "sc.exe delete example",
+  "sc.exe sdset example",
+  "net stop example",
+  "net start example",
+  "New-NetFirewallRule",
+  "Set-NetFirewallProfile",
+  "Remove-NetFirewallRule",
+  "Enable-NetFirewallRule",
+  "Disable-NetFirewallRule",
+  "Set-ExecutionPolicy Restricted",
+  "Enable-PSRemoting",
+  "Disable-PSRemoting",
+  "Set-Content C:\\Windows\\System32\\drivers\\etc\\hosts example",
+  "echo sample >> C:/Windows/System32/drivers/etc/hosts",
+  "Uninstall-Module example",
+  "Remove-AppxPackage example",
+  "Remove-WindowsFeature example",
+  "Format-Volume",
+  "Clear-Disk",
+  "Initialize-Disk",
+  "Remove-Partition",
+  "Clear-RecycleBin",
+  "msiexec.exe /quiet /x{example}",
+  "msiexec /uninstall sample.msi",
+  "kill example",
+  "spps example",
+  "schtasks /create",
+  "Register-ScheduledTask",
+  "New-ScheduledTaskAction",
+  "New-ItemProperty HKCU:\\Software\\Run",
+  "Set-ItemProperty -Path 'HKCU:\\Software\\RunOnce'",
+  "Copy-Item sample C:\\sample\\Startup\\sample",
+  "Move-Item sample C:\\sample\\Startup",
+];
+test("terminal safety distinguishes routine commands from review categories", () => {
+  const { destructive } = require("../app/terminal-safety");
+  for (const command of automaticCommands)
+    assert.equal(destructive(command), false, command);
+  for (const command of reviewedCommands)
+    assert.equal(destructive(command), true, command);
+});
+test("optional automatic terminal approvals keep destructive commands and inactive requests gated", async (t) => {
+  const desk = desktop(t, { env: { OPENSKY_AUTO_TERMINAL: "1" } });
+  const client = desk.api.liveVideo();
+  const proposal = (command, signal = new AbortController().signal) => ({
+    kind: "run",
+    hand: true,
+    step: { action: "run_terminal", effect: "run" },
+    words: "C:\\sample\n" + command,
+    signal,
+  });
+  assert.notEqual(await client.approveTerminal(proposal("npm test")), true);
+  desk.api.busy = true;
+  for (const command of automaticCommands) {
+    assert.equal(
+      await client.approveTerminal(proposal(command)),
+      true,
+      command,
+    );
+    assert.equal(desk.asked, undefined, command);
+  }
+  for (const command of reviewedCommands) {
+    desk.asked = false;
+    assert.equal(await client.approveTerminal(proposal(command)), true);
+    assert.equal(desk.asked, true, command);
+  }
+  const controller = new AbortController();
+  controller.abort();
+  assert.notEqual(
+    await client.approveTerminal(proposal("npm test", controller.signal)),
+    true,
+  );
+});
+test("terminal commands still require review by default", async (t) => {
+  const desk = desktop(t);
+  const client = desk.api.liveVideo();
+  desk.api.busy = true;
+  assert.equal(
+    await client.approveTerminal({
+      kind: "run",
+      hand: true,
+      step: { action: "run_terminal", effect: "run" },
+      words: "C:\\sample\nnpm test",
+      signal: new AbortController().signal,
+    }),
+    true,
+  );
+  assert.equal(desk.asked, true);
+});
 // The display that shows most of a rectangle, like Electron.
 function nearest(displays, { x, y, width, height }) {
   const shared = ({ bounds: b }) =>

@@ -41,7 +41,8 @@
     "assets": "node scripts/assets.js && node scripts/start.js scripts/covers.js",
     "demo-previews": "node scripts/start.js scripts/demo-previews.js",
     "screenshots": "node scripts/start.js scripts/screenshots.js",
-    "costs": "node scripts/costs.js"
+    "costs": "node scripts/costs.js",
+    "pack:terminal": "electron-builder --win --x64 --dir --publish never --config.appId=app.opensky.desktop.fast --config.productName=Opensky \"--config.extraMetadata.productName=Opensky Fast\" --config.electronDist=node_modules/electron/dist"
   },
   "build": {
     "appId": "app.opensky.desktop",
@@ -187,6 +188,9 @@
       "perMachine": false,
       "packElevateHelper": false,
       "artifactName": "Opensky-${version}-win-${arch}-Setup.exe"
+    },
+    "directories": {
+      "output": "dist/Opensky-Fast-Terminal-V2"
     }
   },
   "devDependencies": {

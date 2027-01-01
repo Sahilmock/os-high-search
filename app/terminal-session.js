@@ -3,6 +3,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { ToolError } = require("./direct-tools");
 
 // Send one line at a time. Completion requires a fresh token on BOTH pipes,
 // so buffered stderr cannot end up in the next command's result.
@@ -108,7 +109,8 @@ class TerminalSession {
   }
   run(command, options) {
     this.signal.throwIfAborted();
-    if (this.active) throw Error("Action cancelled");
+    if (this.active)
+      throw new ToolError("Shell busy. Send one command at a time.");
     if (this.child && options.cwd !== this.cwd) this.close();
     if (!this.child) this.start(options);
     const marker = "OSKY_" + randomUUID().replaceAll("-", "");
@@ -199,7 +201,7 @@ async function writeLog(record, home = os.homedir()) {
       stat.isSymbolicLink() ||
       (await fs.realpath(dir)) !== dir
     )
-      throw Error("Action cancelled");
+      throw Error("Safety check failed.");
   }
   const file = path.join(dir, Date.now() + "-" + randomUUID() + ".log");
   await fs.writeFile(
@@ -248,7 +250,7 @@ function projectMode(root, node) {
           stat.size > 1024 * 1024 ||
           (await fs.realpath(target)) !== target
         )
-          throw Error("Action cancelled");
+          throw Error("Safety check failed.");
         return ok(await fs.readFile(target, "utf8"));
       };
     }
@@ -304,7 +306,7 @@ function configFile(root, name) {
   const target = path.join(root, name);
   let snapshot;
   const check = (condition) => {
-    if (!condition) throw Error("Action cancelled");
+    if (!condition) throw Error("Safety check failed.");
   };
   async function read() {
     const stat = await fs.lstat(target);

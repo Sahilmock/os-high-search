@@ -176,6 +176,16 @@ An AI behind an API key or your own server can also correct a reply that was cut
 
 **Code and tests.** [main.js](app/main.js) decides what happens and carries out each step. [commands.js](app/commands.js) recognizes commands and checks every batch. Tests: [core](test/core.test.js), [typed command](test/typed-command.test.js), [chat completions](test/chat-completions.test.js). [check-understanding.js](scripts/check-understanding.js) gives a real AI everyday tasks in stand-in apps.
 
+**Developer commands.** Gemini Live can plan a task and run non-interactive commands. Each request has one shell. PowerShell on Windows, zsh on macOS and bash on Linux retain the working folder and environment between commands. An explicit change of starting folder starts a new shell. Commands default to three minutes and can request up to ten. Stop, timeout, an 8 MiB output limit or a new request closes the shell. This can’t undo changes or guarantee that child programs stop.
+
+Check the folder and every line of the command before choosing Allow. Commands can include tabs and multiple lines. Opensky normalizes line endings before review and execution. By default each command requires manual review even if routine prompts are off. Voice can’t approve. The AI provider receives output. The reply keeps both ends of long output and includes the local log path. Avoid commands that could reveal secrets. One window only and workflow lessons exclude these tools.
+
+A checklist of up to 40 items stays with the request. The AI receives the task, checklist and most recent command result on follow-ups. It can make 80 terminal, file and plan calls combined, separate from the existing 20 desktop and web calls. Invalid arguments count toward the limit and return correction guidance without running the batch. A busy shell reports that it can accept only one command at a time. A third consecutive identical command in the same directory pauses the task. A different command allows a later check. Terminal progress text gets up to two reminders. Normal completion requires a successful result (exit code 0 for commands), a completed checklist if present and a final DONE line. A question or a blocker can return control earlier. The checklist reflects the model’s assessment.
+
+**Optional Jarvis mode.** This local build uses startup environment variables. No settings are changed by default. Set `OPENSKY_JARVIS_ROOT` to one trusted, canonical absolute project directory to permit a short list of direct operations without a dialog. See [permissions and logging](SECURITY.md#while-gemini-live-is-listening) before enabling this. Clear the variable and restart to disable it.
+
+Set `OPENSKY_AUTO_TERMINAL=1` before startup to automatically approve terminal commands outside the destructive-command denylist. Matching commands still open a manual review. The app prints each decision and a redacted command to the console. This mode grants broad shell access. Set the variable to `0` and restart to restore individual shell reviews.
+
 ## Setup
 
 The first few minutes. Setup shows what Opensky does, tries your microphone, helps you choose an AI, turns on what your computer needs to allow, teaches the shortcut and lets you practice three short requests on your own desktop. By the end, you’ve used it for real.

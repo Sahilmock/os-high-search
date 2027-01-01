@@ -1983,24 +1983,33 @@ test("a mixed or invalid tool batch has no side effects, and declining never sta
     directTools: true,
     approveTerminal: review,
   });
-  await start(bot);
-  await bot.ask("Research websites");
+  const ws = await start(bot);
+  await bot.ask("Run npm test in the terminal");
   const search = { id: "a", name: "web_search", args: { query: "example" } };
   const shell = {
     id: "b",
     name: "run_terminal",
     args: { command: "npm test", cwd: process.cwd() },
   };
-  for (const other of [
-    shell,
-    call,
-    { id: "c", name: "fetch_url", args: { url: "https://localhost" } },
-  ]) {
+  for (const other of [shell, call, { ...search, id: "" }, search]) {
     await assert.rejects(
       bot.receive({ calls: [search, other] }),
       /Invalid Gemini/,
     );
   }
+  await bot.receive({
+    calls: [
+      search,
+      { id: "c", name: "fetch_url", args: { url: "https://localhost" } },
+    ],
+  });
+  const [skipped, invalid] = results(ws);
+  assert.match(skipped.response.output.error, /^Not run/);
+  assert.match(
+    invalid.response.output.error,
+    /^Nothing ran: Only public HTTPS/,
+  );
+  assert.equal(invalid.response.output.exitCode, -1);
   assert.equal(review.mock.callCount(), 0);
   await assert.rejects(bot.receive({ calls: [shell] }), /cancelled/);
   assert.equal(review.mock.callCount(), 1);
@@ -2026,7 +2035,7 @@ test("public research reads three sites in parallel without a frame or desktop i
   );
   assert.deepEqual(
     ws.sent[0].setup.tools[0].functionDeclarations.map((t) => t.name),
-    ["desktop", "web_search", "fetch_url", "run_terminal"],
+    ["desktop", "web_search", "fetch_url", "run_terminal", "plan"],
   );
   assert.match(
     ws.sent.at(-1).clientContent.turns[0].parts[0].text,
@@ -2097,12 +2106,230 @@ test("router waits for command review and returns JSON without desktop input", a
   decision.resolve(true);
   await running;
   assert.equal(execute.mock.callCount(), 1);
-  assert.deepEqual(JSON.parse(ws.sent.at(-2).item.output), {
+  const { context, ...result } = JSON.parse(ws.sent.at(-2).item.output);
+  assert.match(context, /npm test/);
+  assert.deepEqual(result, {
     stdout: "ok",
     stderr: "",
     exitCode: 0,
   });
   assert.deepEqual(actions, []);
+});
+test("invalid terminal calls block DONE and allow a corrected call", async (t) => {
+  const run = t.mock.fn(async () => ({
+    exitCode: 0,
+    stdout: "ok",
+    stderr: "",
+  }));
+  const approveTerminal = t.mock.fn(async () => true);
+  const warn = t.mock.method(console, "warn", () => {});
+  const { bot, answers, errors } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal,
+    createShell: () => ({ run }),
+  });
+  const fail = t.mock.method(bot, "fail");
+  const ws = await start(bot);
+  await bot.ask("Run a terminal check");
+  const args = { command: "check", cwd: process.cwd() };
+  await bot.receive({
+    calls: [
+      {
+        id: "bad",
+        name: "run_terminal",
+        args: { ...args, extra: true, token: "sample" },
+      },
+    ],
+  });
+  const [result] = results(ws);
+  assert.equal(result.id, "bad");
+  assert.equal(result.name, "run_terminal");
+  const { error, exitCode } = result.response.output;
+  assert.match(error, /^Nothing ran: Unexpected argument\. Resend one call/);
+  assert.equal(exitCode, -1);
+  assert.equal(approveTerminal.mock.callCount(), 0);
+  assert.equal(run.mock.callCount(), 0);
+  const [label, details] = warn.mock.calls[0].arguments;
+  assert.equal(label, "[opensky:directBatch] rejected");
+  assert.deepEqual(JSON.parse(details), {
+    name: "run_terminal",
+    args: { ...args, extra: true, token: "[redacted]" },
+    reason: "Unexpected argument.",
+  });
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "Checked.\nDONE", done: true });
+  assert.deepEqual(answers, []);
+  assert.ok(
+    ws.sent.at(-1).clientContent.turns[0].parts[0].text.includes(error),
+  );
+  await bot.receive({ calls: [{ id: "fixed", name: "run_terminal", args }] });
+  assert.equal(run.mock.callCount(), 1);
+  assert.equal(results(ws)[0].response.output.exitCode, 0);
+  await bot.receive({ done: true });
+  await bot.receive({ delta: "Verified.\nDONE", done: true });
+  assert.deepEqual(answers, ["Verified."]);
+  assert.equal(fail.mock.callCount(), 0);
+  assert.deepEqual(errors, []);
+});
+test("invalid plans and file calls return guidance without using project files", async (t) => {
+  const access = t.mock.fn();
+  const { bot } = setup(t, "gemini", {
+    directTools: true,
+    createFileAccess: () => access,
+  });
+  const ws = await start(bot);
+  await bot.ask("Check the project in the terminal");
+  for (const [name, args, hint] of [
+    ["plan", { items: ["check"], completed: 2 }, /Send items as an array/],
+    ["read_file", { path: "a\nb" }, /Use path/],
+    ["edit_file", { path: "sample.json" }, /Use path/],
+  ]) {
+    await bot.receive({ calls: [{ id: name, name, args }] });
+    const { error, exitCode } = results(ws)[0].response.output;
+    assert.match(error, hint);
+    assert.equal(exitCode, -1);
+    await bot.receive({ done: true });
+  }
+  assert.equal(access.mock.callCount(), 0);
+  assert.equal(bot.turn.terminalRounds, 3);
+});
+test("terminal work pauses continuous capture and does not report a failed command as DONE", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: async () => true,
+    createShell: () => ({
+      run: async () => ({ exitCode: 1, stdout: "", stderr: "failed" }),
+    }),
+  });
+  const ws = await start(bot);
+  bot.audio(Buffer.alloc(640));
+  await flush();
+  await bot.receive({ spoken: true, transcript: "run a terminal check" });
+  await bot.receive({
+    calls: [
+      {
+        name: "run_terminal",
+        id: "command",
+        args: { command: "check", cwd: process.cwd() },
+      },
+    ],
+  });
+  await bot.receive({ done: true });
+  assert.ok(bot.screen.paused);
+  assert.match(results(ws)[0].response.output.context, /exit 1/);
+  await bot.receive({ delta: "Finished.\nDONE", done: true });
+  assert.deepEqual(answers, []);
+  assert.match(
+    ws.sent.at(-1).clientContent.turns[0].parts[0].text,
+    /DONE is accepted only when your last command exited 0/,
+  );
+  await bot.receive({ delta: "BLOCKED. Check failed.", done: true });
+  assert.deepEqual(answers, ["BLOCKED. Check failed."]);
+  assert.ok(!bot.screen.paused);
+});
+test("typed Live text preserves paths, thinking is opt-in and voice stays audio", async (t) => {
+  const { bot, answers } = setup(t, "gemini", {
+    textMode: true,
+    thinkingBudget: 1024,
+    directTools: true,
+  });
+  const asking = bot.ask("Explain npm test");
+  const ws = bot.ws;
+  ws.open();
+  const config = ws.sent[0].setup.generationConfig;
+  assert.deepEqual(config.responseModalities, ["TEXT"]);
+  assert.deepEqual(config.thinkingConfig, { thinkingBudget: 1024 });
+  ws.message({ setupComplete: {} });
+  await asking;
+  const text = "C:\\example\\index.js --test";
+  ws.message({
+    serverContent: { modelTurn: { parts: [{ text }] }, turnComplete: true },
+  });
+  assert.deepEqual(answers, [text]);
+  const voice = await start(bot);
+  assert.deepEqual(voice.sent[0].setup.generationConfig.responseModalities, [
+    "AUDIO",
+  ]);
+});
+test("terminal plan survives progress text, bad cwd, repairs and more than 20 commands", async (t) => {
+  const exec = t.mock.method(
+    require("node:child_process"),
+    "exec",
+    (_c, _o, cb) => cb(null, "ok", ""),
+  );
+  const { bot, answers } = setup(t, "gemini", {
+    directTools: true,
+    approveTerminal: async () => true,
+    frame: async () => assert.fail(),
+  });
+  const ws = await start(bot);
+  await bot.ask("Use the terminal to build sample");
+  let sequence = 0;
+  const run = async (command, cwd = process.cwd()) => {
+    const args = typeof command === "string" ? { command, cwd } : command;
+    await bot.receive({
+      calls: [
+        {
+          id: String(++sequence),
+          name: args.command ? "run_terminal" : "plan",
+          args,
+        },
+      ],
+    });
+    await bot.receive({ done: true });
+    return results(ws)[0].response.output;
+  };
+  await run({ items: ["Check tools", "Build"], completed: 0 });
+  const bad = await run(
+    "check",
+    require("node:path").join(process.cwd(), "missing-example-cwd"),
+  );
+  assert.match(bad.error, /directory/i);
+  assert.equal(exec.mock.callCount(), 0);
+  await run("check");
+  await run({ items: ["Check tools", "Build"], completed: 1 });
+  await bot.receive({ delta: "Now building.", done: true });
+  assert.deepEqual(answers, []);
+  const prompt = ws.sent.at(-1).clientContent.turns[0].parts[0].text;
+  assert.match(prompt, /build sample/);
+  assert.match(prompt, /1 ✓ Check tools/);
+  assert.match(prompt, /2 ▸ Build/);
+  assert.match(prompt, /check.*exit 0/);
+  for (let i = 0; i < 22; i++) await run(i % 2 ? "check" : "fix");
+  assert.equal(exec.mock.callCount(), 23);
+  await run({ items: ["Check tools", "Build"], completed: 2 });
+  await bot.receive({ delta: "Build verified.\nDONE", done: true });
+  assert.deepEqual(answers, ["Build verified."]);
+});
+test("terminal allows only two consecutive repeats and stops unproductive narration", async (t) => {
+  const exec = t.mock.method(
+    require("node:child_process"),
+    "exec",
+    (_c, _o, cb) => cb(null, "ok", ""),
+  );
+  const { bot, answers } = setup(t, "routerlive", {
+    directTools: true,
+    approveTerminal: async () => true,
+  });
+  await start(bot);
+  await bot.ask("Run terminal checks");
+  const run = (id) =>
+    bot.receive({
+      calls: [
+        {
+          id,
+          name: "run_terminal",
+          args: { command: "check", cwd: process.cwd() },
+        },
+      ],
+    });
+  await run("1");
+  await run("2");
+  await assert.rejects(run("3"), /Paused/);
+  assert.equal(exec.mock.callCount(), 2);
+  for (let i = 0; i < 3; i++)
+    await bot.receive({ delta: "Working.", done: true });
+  assert.match(answers[0], /Paused/);
 });
 test("research keeps field selection, typing and submission in the same view", async (t) => {
   const { bot, actions } = setup(t);

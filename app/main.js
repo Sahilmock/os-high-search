@@ -63,7 +63,9 @@ const {
   programs,
   validate,
   longPause,
+  redact,
 } = require("./commands");
+const { destructive } = require("./terminal-safety");
 const { saveFile } = require("./save-file");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
 const { parseTask, runTask } = require("./windows-tasks");
@@ -3385,12 +3387,26 @@ function connect() {
       const token = epoch;
       if (
         windowOnly.active ||
+        lesson ||
         reviewing() ||
         request?.readOnly ||
         proposal.signal.aborted ||
         !busy
       )
         return undefined;
+      if (process.env.OPENSKY_AUTO_TERMINAL === "1") {
+        const command = String(proposal.words ?? "")
+          .split("\n")
+          .slice(1)
+          .join("\n");
+        const ask = destructive(command);
+        console.log(
+          "[opensky:terminal]",
+          ask ? "asking:" : "auto:",
+          redact(command),
+        );
+        if (!ask) return true;
+      }
       // Approval keys belong to the question, not to a desktop takeover.
       disarm();
       try {
