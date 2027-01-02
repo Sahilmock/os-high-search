@@ -59,6 +59,10 @@ section {
   transform: translate(-50%, -50%);
   width: 40px;
 }
+#all {
+  margin-top: 9px;
+  width: 100%;
+}
 #how {
   color: var(--color-text-2);
   font-size: var(--size-caption);

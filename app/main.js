@@ -724,6 +724,8 @@ const guard = new Guard({
     // The click on Allow belongs to the review. Subsequent input still pauses.
     if (allowed && driver.gnome && !proposal.signal.aborted)
       await driver.reviewed();
+    if (allowed === "all" && proposal.step.action === "run_terminal")
+      return "all";
     return allowed && { clicks: +clicked, strokes: pressed };
   },
   clicks: () => driver.clicks?.(),
@@ -3389,8 +3391,15 @@ function connect() {
         process.env.OPENSKY_JARVIS_NODE,
       )) ||
     undefined;
+  const autoTerminal = process.env.OPENSKY_AUTO_TERMINAL === "1";
+  const approvedRuns = new WeakSet();
   const client = new Client(key, {
     recordTool,
+    autoTerminal,
+    terminalStatus: (line, signal) => {
+      if (busy && !signal.aborted)
+        status(line ? tr("Running") + " · " + line : tr("Thinking"));
+    },
     createShell: (signal) =>
       new TerminalSession(signal, {
         login: process.env.OPENSKY_LOGIN_SHELL === "1",
@@ -3427,7 +3436,11 @@ function connect() {
         !busy
       )
         return undefined;
-      if (!policy?.manual && process.env.OPENSKY_AUTO_TERMINAL === "1") {
+      if (approvedRuns.has(proposal.signal)) {
+        policy?.automatic();
+        return true;
+      }
+      if (!policy?.manual && autoTerminal) {
         const command = String(proposal.words ?? "")
           .split("\n")
           .slice(1)
@@ -3456,6 +3469,7 @@ function connect() {
           request?.readOnly
         )
           return undefined;
+        if (accepted === "all") approvedRuns.add(proposal.signal);
         return !!accepted;
       } finally {
         if (token === epoch && busy && !proposal.signal.aborted) arm();

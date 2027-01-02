@@ -1,3 +1,5 @@
+const { win32 } = require("node:path");
+
 // Heuristics for the explicitly enabled automatic terminal mode.
 const review = [
   /\b(?:rmdir|rd|del|erase|rm|ri|Remove-Item|Clear-Content|Clear-Item|format|diskpart|cipher|takeown|icacls|taskkill|Stop-Process|kill|spps|shutdown|Restart-Computer|bcdedit|setx|Invoke-Expression|iex)\b/i,
@@ -24,4 +26,78 @@ function destructive(command) {
   );
 }
 
-module.exports = { destructive };
+const inspections = new Set([
+  "pwd",
+  "ls",
+  "dir",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "grep",
+  "rg",
+  "which",
+  "stat",
+  "uname",
+  "ps",
+  "where",
+  "whoami",
+  "type",
+  "findstr",
+  "get-location",
+  "get-childitem",
+  "get-content",
+  "get-item",
+  "get-command",
+  "get-process",
+  "get-date",
+  "select-string",
+  "select-object",
+  "measure-object",
+  "test-path",
+]);
+
+function requiresReview(command) {
+  return (
+    /[<>&;\r\n$`(){}]/.test(command) ||
+    /\b(?:set-content|add-content|out-file|tee(?:-object)?|export-\w+|new-item|copy-item|move-item|set-item)\b/i.test(
+      command,
+    ) ||
+    /--(?:output|pre|open-files-in-pager|ext-diff|exec-path)|\s-O/.test(
+      command,
+    ) ||
+    /\bgit\b.*\s-o/.test(command) ||
+    destructive(command)
+  );
+}
+
+function programWords(stage) {
+  const text = stage.trimStart();
+  const quote = text[0];
+  let word, subcommand;
+  if (quote === '"' || quote === "'") {
+    const end = text.indexOf(quote, 1);
+    if (end < 0 || (text[end + 1] && !/\s/.test(text[end + 1]))) return [];
+    word = text.slice(1, end);
+    subcommand = text
+      .slice(end + 1)
+      .trimStart()
+      .split(/\s+/, 1)[0];
+  } else [word, subcommand] = text.split(/\s+/, 2);
+  const name = (
+    win32.isAbsolute(word) ? win32.basename(word) : word
+  ).toLowerCase();
+  return [name.endsWith(".exe") ? name.slice(0, -4) : name, subcommand];
+}
+
+function inspection(stage) {
+  const [program, subcommand] = programWords(stage);
+  if (program === "git") {
+    return ["status", "diff", "log", "show", "ls-files", "rev-parse"].includes(
+      subcommand,
+    );
+  }
+  return inspections.has(program);
+}
+
+module.exports = { destructive, inspection, programWords, requiresReview };

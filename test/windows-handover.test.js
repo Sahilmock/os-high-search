@@ -272,7 +272,7 @@ function desktop(t, { locale = "en", gap = 8, access, env = {} } = {}) {
         state.asked = true;
         if (state.answer === "keys") onShortcut();
         state.onAnswer?.();
-        return true;
+        return state.reviewResult ?? true;
       },
     },
     "node:timers/promises": { setTimeout: pass },
@@ -526,6 +526,35 @@ test("optional automatic terminal approvals keep destructive commands and inacti
     await client.approveTerminal(proposal("npm test", controller.signal)),
     true,
   );
+});
+test("allow all covers only this terminal request and denial stays denied", async (t) => {
+  const desk = desktop(t);
+  const client = desk.api.liveVideo();
+  desk.api.busy = true;
+  const proposal = {
+    kind: "run",
+    hand: true,
+    step: { action: "run_terminal", effect: "run" },
+    words: "sample\nnpm test",
+    signal: new AbortController().signal,
+  };
+  desk.reviewResult = false;
+  assert.equal(await client.approveTerminal(proposal), false);
+  desk.reviewResult = "all";
+  assert.equal(await client.approveTerminal(proposal), true);
+  desk.asked = false;
+  desk.reviewResult = false;
+  assert.equal(
+    await client.approveTerminal({
+      ...proposal,
+      words: "sample\nnpm run build",
+    }),
+    true,
+  );
+  assert.equal(desk.asked, false);
+  proposal.signal = new AbortController().signal;
+  assert.equal(await client.approveTerminal(proposal), false);
+  assert.equal(desk.asked, true);
 });
 test("terminal commands still require review by default", async (t) => {
   const desk = desktop(t);

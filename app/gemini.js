@@ -34,17 +34,25 @@ const { liveModels } = require("./providers");
 const { untrusted } = require("./certificates");
 const { googleLocationError } = require("./trouble");
 const { ProxiedSocket } = require("./proxy");
+const {
+  inspection,
+  programWords,
+  requiresReview,
+} = require("./terminal-safety");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
 const terminalLimit = 80;
-// Only the person's words can establish scope for automatic execution.
-// A generic request to use the terminal can still require manual approval.
-function needsTerminalReview(turn, command) {
+function needsTerminalReview(turn, command, auto) {
   const request = turn.original ?? turn.heard ?? "";
   if (!request.trim()) return true;
+  if (auto) {
+    if (requiresReview(command)) return true;
+    if (command.split("|").every(inspection)) return false;
+    if (command.includes("|")) return true;
+  }
   if (request.trim() === command.trim()) return false;
-  const program = /^\s*([\w.-]+)/.exec(command)?.[1]?.toLowerCase();
+  const [program] = programWords(command);
   if (!program || /[;&|\r\n]/.test(command)) return true;
   return !request
     .toLowerCase()
@@ -1193,13 +1201,31 @@ class Gemini {
           };
           output = { updated: true };
         } else {
+          let nextUpdate = 0;
           try {
             output = await run_terminal(args, {
+              onOutput: (key, text) => {
+                record?.write(key, text);
+                if (!this.terminalStatus || signal.aborted) return;
+                const now = Date.now();
+                if (now < nextUpdate) return;
+                const chunk = text.trimEnd();
+                if (!chunk) return;
+                const line = chunk.slice(
+                  Math.max(chunk.lastIndexOf("\n"), chunk.lastIndexOf("\r")) +
+                    1,
+                );
+                nextUpdate = now + 1500;
+                this.terminalStatus(redact(line).slice(0, 80), signal);
+              },
               approve: this.approveTerminal,
               record,
               completed: (turn.completed ??= new Set()),
-              // A follow-up proposed by a site or the model alone needs review.
-              manual: needsTerminalReview(turn, args.command),
+              manual: needsTerminalReview(
+                turn,
+                args.command,
+                this.autoTerminal,
+              ),
               signal,
               session: turn.shell,
               log: this.logCommand,
@@ -1215,6 +1241,8 @@ class Gemini {
                   : "Command execution unavailable. Verify the state before proceeding.",
               exitCode: -1,
             };
+          } finally {
+            if (nextUpdate) this.terminalStatus("", signal);
           }
           turn.verifiedExit = output.exitCode === 0 && !output.error;
           turn.failedCommand = !turn.verifiedExit;
@@ -1632,4 +1660,4 @@ class Gemini {
     this.error(message);
   }
 }
-module.exports = { Gemini };
+module.exports = { Gemini, needsTerminalReview };

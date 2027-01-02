@@ -843,6 +843,8 @@ const korean = {
     "권한을 주거나 약관에 동의하게 될 수 있습니다.",
   "Click here?": "여기를 클릭할까요?",
   Allow: "허용",
+  Deny: "거부",
+  "Allow all this time": "이번 요청에서 모두 허용",
   "Click Allow or press {keys}. Voice can’t approve this.":
     "‘허용’을 클릭하거나 {keys} 키를 누르세요. 이 작업은 음성으로 승인할 수 없습니다.",
   "Click Allow to continue. Voice can’t approve this.":
@@ -1923,6 +1925,8 @@ const simplifiedChinese = {
   "This can give access or accept terms.": "这可能会授予权限或接受条款。",
   "Click here?": "点按这里？",
   Allow: "允许",
+  Deny: "拒绝",
+  "Allow all this time": "本次全部允许",
   "Click Allow or press {keys}. Voice can’t approve this.":
     "点按“允许”或按下 {keys}。此操作无法用语音批准。",
   "Click Allow to continue. Voice can’t approve this.":
@@ -3025,6 +3029,8 @@ const traditionalChinese = {
   "This can give access or accept terms.": "這可能會授予權限或接受條款。",
   "Click here?": "要按一下這裡嗎？",
   Allow: "允許",
+  Deny: "拒絕",
+  "Allow all this time": "本次全部允許",
   "Click Allow or press {keys}. Voice can’t approve this.":
     "按一下「允許」或按下 {keys}。這項操作無法用語音核准。",
   "Click Allow to continue. Voice can’t approve this.":

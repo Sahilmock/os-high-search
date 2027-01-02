@@ -132,7 +132,7 @@ function question(
         (step.logged ? " " + tr("Opensky saves a local command log.") : "") +
         "\n" +
         details;
-    no = "Don’t run";
+    no = action === "run_terminal" ? "Deny" : "Don’t run";
   } else if (kind === "move") {
     title = tr("Move or rename this?");
     details = effect();

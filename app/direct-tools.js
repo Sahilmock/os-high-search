@@ -523,7 +523,17 @@ function output(text) {
 }
 async function run_terminal(
   args,
-  { approve, signal, session, log, automatic, record, completed, manual } = {},
+  {
+    approve,
+    signal,
+    session,
+    log,
+    automatic,
+    record,
+    completed,
+    manual,
+    onOutput,
+  } = {},
 ) {
   validateDirect("run_terminal", args);
   let {
@@ -554,6 +564,7 @@ async function run_terminal(
     record?.finish("rejected", error);
     throw new ToolError(error);
   }
+  completed?.clear();
   const recipe = !manual && (await automatic?.(command, directory));
   let permission = "automatic";
   signal?.throwIfAborted();
@@ -601,7 +612,10 @@ async function run_terminal(
   const result = recipe
     ? await recipe(options)
     : session
-      ? await session.run(command, { ...options, onOutput: record?.write })
+      ? await session.run(command, {
+          ...options,
+          onOutput: onOutput ?? record?.write,
+        })
       : await new Promise((resolve, reject) => {
           const child = cp.exec(
             command,

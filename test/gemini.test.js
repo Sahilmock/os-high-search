@@ -2351,6 +2351,85 @@ test("terminal plan survives progress text, bad cwd, repairs and more than 20 co
   await bot.receive({ delta: "Build verified.\nDONE", done: true });
   assert.deepEqual(answers, ["Build verified."]);
 });
+test("terminal inspection checks every stage and normalizes executable paths", () => {
+  const { needsTerminalReview } = require("../app/gemini");
+  const turn = { original: "Inspect the project" };
+  assert.equal(
+    needsTerminalReview(
+      { original: "Run node" },
+      '"C:\\Program Files\\node.exe" -v',
+      true,
+    ),
+    false,
+  );
+  assert.equal(
+    needsTerminalReview({ original: "Check C" }, "C:\\tools\\other.exe", true),
+    true,
+  );
+  assert.equal(
+    needsTerminalReview({ original: "Run git" }, "git reset --hard", true),
+    true,
+  );
+  for (const command of [
+    "git status --short",
+    '"C:\\Program Files\\Git\\bin\\git.exe" status',
+    "C:\\Windows\\System32\\where.exe node",
+    "/usr/bin/ls -la | grep -i src | head -5",
+    "Get-ChildItem | Select-Object -First 2",
+  ]) {
+    assert.equal(needsTerminalReview(turn, command, true), false, command);
+    assert.equal(needsTerminalReview(turn, command, false), true, command);
+  }
+  for (const command of [
+    "ls > file",
+    "ls | tee file",
+    "ls | rm file",
+    "ls || pwd",
+    "git reset --hard",
+    "git diff --output=file",
+    "cat $(touch file)",
+    "git status | unknown",
+  ])
+    assert.equal(needsTerminalReview(turn, command, true), true, command);
+});
+
+test("terminal status throttles output and clears after success, error and abort", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const updates = [];
+  const { bot } = setup(t, "routerlive", {
+    directTools: true,
+    approveTerminal: async () => true,
+    terminalStatus: (line) => updates.push(line),
+    createShell: () => ({
+      async run(command, { onOutput }) {
+        onOutput("stdout", "old\nfirst\n\n");
+        now += 1499;
+        onOutput("stdout", "skip\n");
+        now++;
+        onOutput("stderr", "x".repeat(100));
+        if (command === "error") throw Error("failed");
+        if (command === "abort") bot.turn.controller.abort();
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+    }),
+  });
+  await start(bot);
+  await bot.ask("Run terminal checks");
+  for (const command of ["success", "error", "abort"]) {
+    await bot.receive({
+      calls: [
+        {
+          id: command,
+          name: "run_terminal",
+          args: { command, cwd: process.cwd() },
+        },
+      ],
+    });
+    assert.deepEqual(updates.splice(0), ["first", "x".repeat(80), ""]);
+  }
+});
+
 test("terminal refuses a duplicate success and stops unproductive narration", async (t) => {
   const exec = t.mock.method(
     require("node:child_process"),
@@ -2363,20 +2442,25 @@ test("terminal refuses a duplicate success and stops unproductive narration", as
   });
   await start(bot);
   await bot.ask("Run terminal checks");
-  const run = (id) =>
+  const run = (id, command = "check") =>
     bot.receive({
       calls: [
         {
           id,
           name: "run_terminal",
-          args: { command: "check", cwd: process.cwd() },
+          args: { command, cwd: process.cwd() },
         },
       ],
     });
+  await run("a");
+  await run("b", "build");
   await run("1");
   await run("2");
   await assert.rejects(run("3"), /Paused/);
-  assert.equal(exec.mock.callCount(), 1);
+  assert.deepEqual(
+    exec.mock.calls.map((c) => c.arguments[0]),
+    ["check", "build", "check"],
+  );
   for (let i = 0; i < 3; i++)
     await bot.receive({ delta: "Working.", done: true });
   assert.match(answers[0], /Paused/);
